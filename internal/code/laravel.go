@@ -300,6 +300,9 @@ func (c *Tool) mapBack(args map[string]any) (string, error) {
 		return "", errors.New("WEBSCOPE_BACKEND is not set")
 	}
 	st := c.stack()
+	if !st.Back.Exact() {
+		return c.mapBackGeneric(st, query, reqMethod, captured)
+	}
 	noFront := c.Front == ""
 	base, froot, err := c.frontBase()
 	if err != nil && !noFront {

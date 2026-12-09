@@ -135,6 +135,12 @@ func withTenantHint(err error, args map[string]any) error {
 
 func (c *Tool) do(ctx context.Context, in input.Args) (string, error) {
 	switch in.Action {
+	case "contract", "flows", "cases":
+		if st := c.stack(); (c.Backend != "" || c.Front != "") && (!st.Back.Exact() || !st.Front.Exact()) {
+			return "", fmt.Errorf("%s needs an exact adapter; detected %s/%s. Next: map / map_back give the estimate", in.Action, st.Back.Name(), st.Front.Name())
+		}
+	}
+	switch in.Action {
 	case "consumers":
 		return c.consumers(in.Args)
 	case "fields":
@@ -197,7 +203,7 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 	if only == "" && !db.ValidName.MatchString(table) {
 		return "", fmt.Errorf("the table name %q is not valid: letters, digits and _ only", table)
 	}
-	files, real, err := fsx.PHPFiles(c.Backend)
+	files, real, err := fsx.SourceFiles(c.Backend, c.stack().Back.Exts())
 	if err != nil {
 		return "", err
 	}
@@ -220,7 +226,11 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 		fmt.Fprintf(&b, "NOTE: '%s' is short; expect noise\n", col)
 	}
 	q := regexp.QuoteMeta(col)
-	hits := fsx.Grep(regexp.MustCompile(`['"`+"`"+`]`+q+`['"`+"`"+`]|->`+q+`\b`), files, all)
+	pat := `['"` + "`" + `]` + q + `['"` + "`" + `]|->` + q + `\b`
+	if !c.stack().Back.Exact() {
+		pat += `|\.` + q + `\b`
+	}
+	hits := fsx.Grep(regexp.MustCompile(pat), files, all)
 	per := map[string][]fsx.Hit{}
 	for _, h := range hits {
 		per[h.File] = append(per[h.File], h)
@@ -351,7 +361,7 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 	if c.Backend == "" {
 		head += " · WEBSCOPE_BACKEND is not set, so no readers or writers"
 	} else {
-		php, real, err := fsx.PHPFiles(c.Backend)
+		php, real, err := fsx.SourceFiles(c.Backend, c.stack().Back.Exts())
 		if err != nil {
 			return "", err
 		}

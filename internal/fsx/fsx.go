@@ -15,8 +15,11 @@ const (
 	MaxBytes = 2 << 20 // a bigger file is skipped
 )
 
-// SkipDirs are never walked: dependencies, files the app writes, and the repository.
+// SkipDirs are never walked: dependencies, files the app writes, and the repository. Compared in lower case.
 var SkipDirs = map[string]bool{"vendor": true, "node_modules": true, "storage": true, ".git": true}
+
+// BuildDirs are environments and build output of other stacks. Compared exactly as written, so a PascalCase module such as Target or Build stays.
+var BuildDirs = map[string]bool{".venv": true, "venv": true, "__pycache__": true, "obj": true, "target": true, "dist": true, ".next": true, ".nuxt": true, "build": true}
 
 // Hit is one line that matched.
 type Hit struct {
@@ -30,8 +33,18 @@ type Lines map[string][]string
 
 // PHPFiles are the .php files under root, read-only: symbolic links are never followed (a link could lead out of the root), .env* files, the
 // folders in SkipDirs and files over MaxBytes are left out. The names come back relative to the real root.
-func PHPFiles(root string) ([]string, string, error) {
-	return WalkFiles(root, func(n string) bool { return strings.HasSuffix(n, ".php") })
+func PHPFiles(root string) ([]string, string, error) { return SourceFiles(root, []string{".php"}) }
+
+// SourceFiles is PHPFiles for the extensions of any stack (".ts", ".py"…), with the same safety rules.
+func SourceFiles(root string, exts []string) ([]string, string, error) {
+	return WalkFiles(root, func(n string) bool {
+		for _, e := range exts {
+			if strings.HasSuffix(n, e) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // WalkFiles is the safe walk behind PHPFiles for any kind of file: want says which names to keep.
@@ -44,7 +57,7 @@ func WalkFiles(root string, want func(name string) bool) (files []string, real s
 		case err != nil || d.Type()&fs.ModeSymlink != 0:
 			return nil
 		case d.IsDir():
-			if p != real && SkipDirs[strings.ToLower(d.Name())] {
+			if p != real && (SkipDirs[strings.ToLower(d.Name())] || BuildDirs[d.Name()]) {
 				return filepath.SkipDir
 			}
 			return nil

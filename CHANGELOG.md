@@ -2,6 +2,22 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.25 — 2026-12-09
+
+**`map_back` and `map` answer on any stack through a generic adapter, marked as an estimate.** Output for Laravel modules + Vue modules is unchanged (checked byte for byte on a real project).
+
+- **Changed:** `internal/code/generic.go` reads routes by text: Express/Koa, Nest, FastAPI/Flask, Django `urls.py`, Spring, .NET attributes and Laravel `routes/*.php`; and front calls: `fetch`, `$fetch`/`useFetch`, `axios.<verb>` (and `axios.create` instances), `http.<verb>`. Each line ends with `(estimate)` and the header says it is a text estimate. `map_back` with a generic backend lists routes with `file:line` and the front calls that reach them; it names no controller, service or table.
+- **Default decision:** `contract`, `flows` and `cases` with a generic stack answer `Failed: <action> needs an exact adapter; detected <back>/<front>. Next: map / map_back give the estimate.` They are not estimated, because a wrong guess about validation rules is worse than none.
+- **Changed:** `consumers` and `fields` read the file extensions of the detected backend; for a generic one the column also matches `.column`. `fsx.SourceFiles(root, exts)` is new; `PHPFiles` wraps it. `fsx.BuildDirs` (matched case-sensitively, so a module called `Target` stays) skips `.venv`, `venv`, `__pycache__`, `obj`, `target`, `dist`, `.next`, `.nuxt` and `build`.
+- **Checked:** `go vet`, `go test -race ./...`, golden output of `map`, `map_back`, `contract`, `flows` and `cases` equal to 0.7.23. **Not checked:** a real project on each framework; only small samples.
+
+## 0.7.24 — 2026-12-09
+
+**`code` detects the stack and dispatches through adapters.** No tool prints anything different for Laravel modules + Vue modules; `code(doctor)` gains a `Stack:` line.
+
+- **Changed:** `internal/code/stack.go` has the `Backend` and `Frontend` interfaces and `Detect(root)` by marker files (artisan, package.json dependencies, pyproject, csproj, pom.xml, build.gradle…). `WEBSCOPE_STACK=<back>/<front>` forces the adapters. With no marker the Laravel/Vue adapters stay, so a tree without `artisan` or `package.json` keeps its old answers.
+- **Checked:** `TestDetectStack`, golden output equal to 0.7.23. **Not checked:** the test was never seen red: before the change the test file did not compile.
+
 ## 0.7.23 — 2026-11-26
 
 **`migration-parity` says how to find the legacy folder of a module.** No tool prints anything different.

@@ -150,19 +150,3 @@ func (c *Tool) stack() Stack {
 	}
 	return s
 }
-
-// genericBack and genericFront answer for every stack that has no exact adapter.
-type genericBack struct{}
-
-func (genericBack) Name() string                                     { return "generic" }
-func (genericBack) Exact() bool                                      { return false }
-func (genericBack) Exts() []string                                   { return nil }
-func (genericBack) Routes(files []string, all fsx.Lines) []backRoute { return nil }
-
-type genericFront struct{}
-
-func (genericFront) Name() string { return "generic" }
-func (genericFront) Exact() bool  { return false }
-func (genericFront) Modules(base string) (map[string]*frontModule, []string, error) {
-	return map[string]*frontModule{}, nil, nil
-}
