@@ -2,6 +2,13 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.28 — 2026-12-09
+
+- **Guard bypass closed.** Quoted names were read with a regex over the raw statement, so a `"` inside a literal or a comment shifted the pairs and `SELECT '"', "pg_sleep"(10)` passed. Names between quotes now come out of the same pass that blanks literals and comments, per engine (MySQL, SQLite, PostgreSQL).
+- **More PostgreSQL functions refused**, bare, quoted or with a schema (`pg_catalog.x`): `pg_ls_*`, `pg_stat_file`, `pg_read_*`, `pg_file_*`, `pg_reload_conf`, `pg_rotate_logfile`, `pg_promote`, `pg_switch_wal`, `pg_create_restore_point`, `pg_log_backend_*`, and the SQL-running `query_to_xml*` and `cursor_to_xml`.
+- **`check` and `code rows` on PostgreSQL.** They wrote backticks and `?`; they now quote identifiers and number placeholders through the dialect. `Params` also leaves a `?` inside a `'…'` literal or a `"…"` identifier as text.
+- Checked: guard and `Params` tables, `go vet`, `go test -race` on `internal/db`, `internal/code`, `internal/check`. Not checked: a live PostgreSQL (none on this machine); the CI `postgres` job is the check for `check` and `code rows`.
+
 ## 0.7.27 — 2026-12-09
 
 **The SQL guard also reads PostgreSQL.** `query` on `postgres://` is read under PostgreSQL's rules; MySQL and SQLite keep the pair of readings they had.

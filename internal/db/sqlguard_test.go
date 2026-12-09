@@ -254,3 +254,68 @@ func TestGuardAcceptsPostgresReads(t *testing.T) {
 		}
 	}
 }
+
+// A double quote inside a literal or a comment must not shift which text counts as a quoted name, and every function the session must not run
+// is refused bare, quoted and with its schema in front.
+func TestGuardRefusesQuotedAndMoreFunctionsInPostgres(t *testing.T) {
+	cases := []struct{ name, sql string }{
+		{"quote in literal then quoted sleep", `SELECT '"', "pg_sleep"(10)`},
+		{"quote in literal then quoted read", `SELECT '"', "pg_read_file"('/etc/passwd')`},
+		{"quote in literal then quoted set_config", `SELECT '"', "set_config"('default_transaction_read_only','off',false)`},
+		{"quote in comment then quoted sleep", "SELECT 1 /* \" */, \"pg_sleep\"(10)"},
+		{"quote in dollar string then quoted sleep", `SELECT $$"$$, "pg_sleep"(10)`},
+		{"pg_stat_file", "SELECT pg_stat_file('/etc/passwd')"},
+		{"pg_ls_logdir", "SELECT * FROM pg_ls_logdir()"},
+		{"pg_ls_waldir", "SELECT * FROM pg_ls_waldir()"},
+		{"pg_read_binary_file", "SELECT pg_read_binary_file('/x')"},
+		{"pg_file_write", "SELECT pg_file_write('/tmp/x','y',false)"},
+		{"pg_reload_conf", "SELECT pg_reload_conf()"},
+		{"pg_rotate_logfile", "SELECT pg_rotate_logfile()"},
+		{"pg_promote", "SELECT pg_promote()"},
+		{"pg_switch_wal", "SELECT pg_switch_wal()"},
+		{"pg_create_restore_point", "SELECT pg_create_restore_point('x')"},
+		{"pg_log_backend_memory_contexts", "SELECT pg_log_backend_memory_contexts(1)"},
+		{"pg_cancel_backend", "SELECT pg_cancel_backend(1)"},
+		{"query_to_xml", "SELECT query_to_xml('DELETE FROM t RETURNING 1', false, false, '')"},
+		{"query_to_xml_and_xmlschema", "SELECT query_to_xml_and_xmlschema('SELECT 1', false, false, '')"},
+		{"cursor_to_xml", "SELECT cursor_to_xml('c', 1, false, false, '')"},
+		{"schema in front", "SELECT pg_catalog.pg_sleep(10)"},
+		{"schema in front, quoted", `SELECT "pg_catalog"."pg_stat_file"('/x')`},
+		{"quoted family", `SELECT "query_to_xml"('SELECT 1', false, false, '')`},
+		{"space before the paren", "SELECT pg_ls_dir ('.')"},
+	}
+	for _, c := range cases {
+		if _, err := CheckSQLFor("postgres", c.sql); err == nil {
+			t.Errorf("%s: CheckSQLFor(postgres, %q) passed", c.name, c.sql)
+		}
+	}
+	// Engine-blind readings (MySQL and SQLite) read the same quoted names: the literal-with-a-quote trick must not work there either.
+	for _, sql := range []string{`SELECT '"', "pg_sleep"(10)`, "SELECT '\"', `load_file`('/etc/passwd')", "SELECT 1 /* \" */, `get_lock`('x', 1)"} {
+		if _, err := CheckSQL(sql); err == nil {
+			t.Errorf("CheckSQL(%q) passed", sql)
+		}
+	}
+}
+
+func TestGuardKeepsAcceptingQuotesInsideLiteralsAndComments(t *testing.T) {
+	for _, sql := range []string{`SELECT '"', "a" FROM t`, `SELECT 'it''s "x"' FROM t`, "SELECT 1 /* \" */, \"b\" FROM t", `SELECT query_total, lo_total FROM t`} {
+		if _, err := CheckSQLFor("postgres", sql); err != nil {
+			t.Errorf("postgres refused %q: %v", sql, err)
+		}
+	}
+}
+
+func TestParamsNumbersOnlyRealPlaceholders(t *testing.T) {
+	cases := []struct{ driver, in, want string }{
+		{"postgres", `SELECT "a" FROM "t" WHERE "x" = ? AND "y" = ?`, `SELECT "a" FROM "t" WHERE "x" = $1 AND "y" = $2`},
+		{"postgres", `SELECT '?' FROM t WHERE x = ?`, `SELECT '?' FROM t WHERE x = $1`},
+		{"postgres", `SELECT 'it''s ?' FROM t WHERE "a?b" = ?`, `SELECT 'it''s ?' FROM t WHERE "a?b" = $1`},
+		{"mysql", "SELECT '?' FROM t WHERE x = ?", "SELECT '?' FROM t WHERE x = ?"},
+		{"sqlite", "SELECT 1 WHERE x = ?", "SELECT 1 WHERE x = ?"},
+	}
+	for _, c := range cases {
+		if got := For(c.driver).Params(c.in); got != c.want {
+			t.Errorf("%s Params(%q) = %q, want %q", c.driver, c.in, got, c.want)
+		}
+	}
+}

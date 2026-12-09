@@ -65,15 +65,24 @@ func (d Dialect) TextType() string {
 	return "CHAR"
 }
 
-// Params writes the placeholders of query as the engine wants them: PostgreSQL numbers them ($1…), the others keep "?".
+// Params writes the placeholders of query as the engine wants them: PostgreSQL numbers them ($1…), the others keep "?". A "?" inside a '…' literal or a
+// "…" identifier is text, not a placeholder, and stays as it is.
 func (d Dialect) Params(query string) string {
 	if d.driver != "postgres" {
 		return query
 	}
 	var b strings.Builder
 	n := 0
+	var quote rune
 	for _, c := range query {
-		if c == '?' {
+		switch {
+		case quote != 0:
+			if c == quote { // a doubled quote closes and reopens: the same state
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '?':
 			n++
 			b.WriteString("$" + strconv.Itoa(n))
 			continue
