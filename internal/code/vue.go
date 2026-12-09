@@ -27,6 +27,15 @@ var (
 	i18nRe     = regexp.MustCompile(`\$?\bt\(\s*['"]([^'"]+)`)
 )
 
+// vueModules is the exact frontend adapter: src/modules with Routes.ts files.
+type vueModules struct{}
+
+func (vueModules) Name() string { return "vue-modules" }
+func (vueModules) Exact() bool  { return true }
+func (vueModules) Modules(base string) (map[string]*frontModule, []string, error) {
+	return indexModules(base)
+}
+
 // frontRoute is a route of a Routes.ts file; at is "file:line" relative to the modules folder.
 type frontRoute struct{ path, name, view, at string }
 
@@ -159,7 +168,7 @@ func (c *Tool) mapFrontRaw(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	mods, names, err := indexModules(base)
+	mods, names, err := c.stack().Front.Modules(base)
 	if err != nil {
 		return "", err
 	}
