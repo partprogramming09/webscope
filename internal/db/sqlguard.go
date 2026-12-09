@@ -14,21 +14,37 @@ var allowed = map[string]bool{"SELECT": true, "SHOW": true, "DESCRIBE": true, "D
 // CheckSQL returns stmt without trailing whitespace and semicolons when it is one statement that starts with an allowed word and has no INTO
 // outside quotes and comments. It is the first of two layers: the database session is read-only as well (see runQuery), which also stops a
 // write that starts with WITH, since this check cannot tell it apart from a read.
-func CheckSQL(stmt string) (string, error) {
-	// The text is read under the rules of both engines (MySQL escapes with a backslash, SQLite has [bracket] identifiers and no backslash escape):
-	// it must be one safe read under each, because the guard does not know which engine will run it.
-	out, err := checkDialect(stmt, false)
+func CheckSQL(stmt string) (string, error) { return CheckSQLFor("", stmt) }
+
+// CheckSQLFor is CheckSQL when the engine is known. For "postgres" the text is read under PostgreSQL's lexical rules alone ($$…$$ and $tag$…$tag$,
+// E'…' with backslash escapes, nested /* */, # as an operator): the MySQL reading would refuse valid text (a ';' inside $$…$$). For any other value
+// it is read under MySQL and SQLite at once (MySQL escapes with a backslash, SQLite has [bracket] identifiers and no backslash escape): it must be
+// one safe read under each, because the guard does not know which of them will run it. The word rules (functions, locks, writes) hold in every reading.
+func CheckSQLFor(driver, stmt string) (string, error) {
+	if driver == "postgres" {
+		return checkDialect(stmt, enginePostgres)
+	}
+	out, err := checkDialect(stmt, engineMySQL)
 	if err != nil {
 		return "", err
 	}
-	if _, err := checkDialect(stmt, true); err != nil {
+	if _, err := checkDialect(stmt, engineSQLite); err != nil {
 		return "", err
 	}
 	return out, nil
 }
 
-func checkDialect(stmt string, sqlite bool) (string, error) {
-	code, err := mask(stmt, sqlite)
+// engine is the set of lexical rules a statement is read under.
+type engine uint8
+
+const (
+	engineMySQL engine = iota
+	engineSQLite
+	enginePostgres
+)
+
+func checkDialect(stmt string, eng engine) (string, error) {
+	code, err := mask(stmt, eng)
 	if err != nil {
 		return "", err
 	}
@@ -48,31 +64,51 @@ func checkDialect(stmt string, sqlite bool) (string, error) {
 	} else if !allowed[strings.ToUpper(first)] {
 		return "", fmt.Errorf("the statement must start with SELECT, SHOW, DESCRIBE, DESC, EXPLAIN or WITH, not %q", first)
 	}
-	isWith, prev := strings.EqualFold(firstWord(code), "WITH"), ""
+	isWith, isExplain := strings.EqualFold(firstWord(code), "WITH"), strings.EqualFold(firstWord(code), "EXPLAIN")
+	var seen []string // the words before the current one, to read FOR NO KEY UPDATE and FOR KEY SHARE
 	for _, w := range strings.FieldsFunc(code, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '$' // '@' separates: INTO@x is INTO followed by a variable
 	}) {
 		if strings.EqualFold(w, "INTO") {
 			return "", errors.New("INTO writes files or variables")
 		}
-		if isWith && (strings.EqualFold(w, "DELETE") || strings.EqualFold(w, "UPDATE") || ((strings.EqualFold(w, "INSERT") || strings.EqualFold(w, "REPLACE")) && !calledAsFunction(code, w))) {
+		if isWith && (strings.EqualFold(w, "DELETE") || strings.EqualFold(w, "UPDATE") || strings.EqualFold(w, "MERGE") || ((strings.EqualFold(w, "INSERT") || strings.EqualFold(w, "REPLACE")) && !calledAsFunction(code, w))) {
 			return "", fmt.Errorf("a WITH that ends in %s is a write", strings.ToUpper(w))
 		}
-		if strings.EqualFold(prev, "FOR") && (strings.EqualFold(w, "UPDATE") || strings.EqualFold(w, "SHARE")) {
-			return "", errors.New("FOR UPDATE and FOR SHARE take locks that others wait for")
+		if (strings.EqualFold(w, "UPDATE") || strings.EqualFold(w, "SHARE")) && lockClause(seen) {
+			return "", errors.New("FOR UPDATE, FOR SHARE, FOR NO KEY UPDATE and FOR KEY SHARE take locks that others wait for")
 		}
-		prev = w
+		if isExplain && (strings.EqualFold(w, "ANALYZE") || strings.EqualFold(w, "ANALYSE")) {
+			return "", errors.New("EXPLAIN ANALYZE runs the statement it explains")
+		}
+		seen = append(seen, w)
 		if refused(w) {
 			return "", fmt.Errorf("%s is not allowed: it reads a file of the server, takes a lock that others wait for, or changes the session", strings.ToUpper(w))
 		}
 	}
+	if m := refusedCall.FindString(code); m != "" {
+		return "", fmt.Errorf("%s is not allowed: it reads files, opens other connections, takes locks that others wait for or sleeps", strings.ToUpper(strings.TrimRight(m, "( \t\r\n")))
+	}
 	// A function name can be written between quotes (MySQL runs `load_file`(...)): look inside the quoted names too.
 	for _, m := range quotedName.FindAllStringSubmatch(stmt, -1) {
-		if refused(m[1] + m[2] + m[3]) {
+		if n := m[1] + m[2] + m[3]; refused(n) || refusedPrefix.MatchString(n) {
 			return "", fmt.Errorf("%s is not allowed, even between quotes", strings.ToUpper(strings.TrimSpace(m[1]+m[2]+m[3])))
 		}
 	}
 	return strings.TrimSpace(stmt), nil
+}
+
+// refusedCall matches the PostgreSQL function families refused by prefix; lo_ starts plenty of column names, so it counts only when called.
+var (
+	refusedCall   = regexp.MustCompile(`(?i)\b(?:lo_|dblink|pg_advisory|pg_try_advisory|pg_sleep)\w*\s*\(`)
+	refusedPrefix = regexp.MustCompile(`(?i)^\s*(?:lo_|dblink|pg_advisory|pg_try_advisory|pg_sleep)`)
+)
+
+// lockClause says whether the words before UPDATE or SHARE end in FOR, FOR NO KEY or FOR KEY.
+func lockClause(seen []string) bool {
+	n := len(seen)
+	at := func(back int, w string) bool { return n >= back && strings.EqualFold(seen[n-back], w) }
+	return at(1, "FOR") || (at(1, "KEY") && at(2, "FOR")) || (at(1, "KEY") && at(2, "NO") && at(3, "FOR"))
 }
 
 var quotedName = regexp.MustCompile("`([^`]*)`|\"([^\"]*)\"|\\[([^\\]]*)\\]")
@@ -80,7 +116,8 @@ var quotedName = regexp.MustCompile("`([^`]*)`|\"([^\"]*)\"|\\[([^\\]]*)\\]")
 // refused says whether w is a word the guard never lets through: PRAGMA can switch off the read-only mode of SQLite even after EXPLAIN.
 func refused(w string) bool {
 	switch strings.ToUpper(strings.TrimSpace(w)) {
-	case "LOAD_FILE", "GET_LOCK", "PRAGMA", "ATTACH", "DETACH":
+	case "LOAD_FILE", "GET_LOCK", "PRAGMA", "ATTACH", "DETACH",
+		"PG_READ_FILE", "PG_READ_BINARY_FILE", "PG_LS_DIR", "SET_CONFIG", "NEXTVAL", "SETVAL", "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND":
 		return true
 	}
 	return false
@@ -126,9 +163,14 @@ func firstWord(code string) string {
 
 // mask returns s with the inside of quoted text and the comments replaced by spaces, byte for byte, so a ';' or a verb in a string or comment
 // is not read as code. It refuses an unterminated quote or comment, and the executable comments /*! ... */ that MySQL runs as code.
-// With sqlite the rules are SQLite's: [bracket] identifiers, and no backslash escapes. CheckSQL reads a statement under both.
-func mask(s string, sqlite bool) (string, error) {
+// The rules are those of eng: SQLite has [bracket] identifiers and no backslash escapes; PostgreSQL has $tag$ quotes, E” strings, nested comments
+// and # as an operator, and reads plain strings without backslash escapes (the session sets standard_conforming_strings=on).
+func mask(s string, eng engine) (string, error) {
+	sqlite, pg := eng == engineSQLite, eng == enginePostgres
 	b := []byte(s)
+	isIdent := func(k int) bool {
+		return k >= 0 && (b[k] == '_' || b[k] == '$' || b[k] >= '0' && b[k] <= '9' || b[k] >= 'a' && b[k] <= 'z' || b[k] >= 'A' && b[k] <= 'Z' || b[k] >= 0x80)
+	}
 	blank := func(from, to int) {
 		for k := from; k < to; k++ {
 			b[k] = ' '
@@ -137,10 +179,23 @@ func mask(s string, sqlite bool) (string, error) {
 	for i := 0; i < len(b); {
 		c := b[i]
 		switch {
+		case pg && c == '$' && !isIdent(i-1) && dollarTag(b[i:]) > 0:
+			tag := string(b[i : i+dollarTag(b[i:])])
+			end := strings.Index(string(b[i+len(tag):]), tag)
+			if end < 0 {
+				return "", errors.New("unterminated $-quoted string")
+			}
+			blank(i+len(tag), i+len(tag)+end)
+			i += len(tag) + end + len(tag)
 		case c == '\'' || c == '"' || c == '`':
+			// PostgreSQL: a backslash escapes only inside E'…'; U&"…" can spell a function name with escapes, so it is refused.
+			escapes := !sqlite && c != '`' && !pg || pg && c == '\'' && i > 0 && (b[i-1] == 'E' || b[i-1] == 'e') && !isIdent(i-2)
+			if pg && c == '"' && i >= 2 && b[i-1] == '&' && (b[i-2] == 'U' || b[i-2] == 'u') {
+				return "", errors.New("U&\"…\" identifiers are not allowed")
+			}
 			j := i + 1
 			for ; j < len(b); j++ {
-				if b[j] == '\\' && c != '`' && !sqlite {
+				if b[j] == '\\' && escapes {
 					j++
 					continue
 				}
@@ -167,7 +222,7 @@ func mask(s string, sqlite bool) (string, error) {
 			}
 			blank(i+1, j)
 			i = j + 1
-		case c == '#' || (c == '-' && i+1 < len(b) && b[i+1] == '-' && (sqlite || i+2 >= len(b) || strings.IndexByte(" \t\r\n", b[i+2]) >= 0)): // MySQL: -- needs a space after it; SQLite: it is always a comment. # is a comment for MySQL and an illegal token for SQLite (the statement fails to prepare, nothing runs).
+		case (c == '#' && !pg) || (c == '-' && i+1 < len(b) && b[i+1] == '-' && (sqlite || pg || i+2 >= len(b) || strings.IndexByte(" \t\r\n", b[i+2]) >= 0)): // MySQL: -- needs a space after it; SQLite: it is always a comment. # is a comment for MySQL and an illegal token for SQLite (the statement fails to prepare, nothing runs).
 			j := i
 			for j < len(b) && b[j] != '\n' {
 				j++
@@ -178,15 +233,40 @@ func mask(s string, sqlite bool) (string, error) {
 			if i+2 < len(b) && (b[i+2] == '!' || (b[i+2] == 'M' && i+3 < len(b) && b[i+3] == '!')) {
 				return "", errors.New("executable comment /*! ... */ is not allowed")
 			}
-			end := strings.Index(string(b[i+2:]), "*/")
-			if end < 0 {
-				return "", errors.New("unterminated comment")
+			end := i + 2
+			for depth := 1; depth > 0; {
+				switch {
+				case end+1 >= len(b):
+					return "", errors.New("unterminated comment")
+				case pg && b[end] == '/' && b[end+1] == '*':
+					depth++
+					end += 2
+				case b[end] == '*' && b[end+1] == '/':
+					depth--
+					end += 2
+				default:
+					end++
+				}
 			}
-			blank(i, i+2+end+2)
-			i += 2 + end + 2
+			blank(i, end)
+			i = end
 		default:
 			i++
 		}
 	}
 	return string(b), nil
+}
+
+// dollarTag is the length of the $tag$ opener at the start of b, or 0 when there is none ($1 is a parameter, a tag does not start with a digit).
+func dollarTag(b []byte) int {
+	for k := 1; k < len(b); k++ {
+		switch {
+		case b[k] == '$':
+			return k + 1
+		case b[k] == '_' || b[k] >= 'a' && b[k] <= 'z' || b[k] >= 'A' && b[k] <= 'Z' || b[k] >= 0x80 || k > 1 && b[k] >= '0' && b[k] <= '9':
+		default:
+			return 0
+		}
+	}
+	return 0
 }

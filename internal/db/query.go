@@ -160,11 +160,21 @@ func (s *Source) TenantHint(ctx context.Context, msg, tenant string) string {
 	return hint
 }
 
+// Check is CheckSQLFor with the engine the URL names, known before any connection: the text is read under PostgreSQL's rules only when PostgreSQL
+// will run it, and under the blind MySQL-and-SQLite pair otherwise. Every read of user SQL goes through it.
+func (s *Source) Check(stmt string) (string, error) {
+	driver := ""
+	if l := strings.ToLower(s.URL); strings.HasPrefix(l, "postgres://") || strings.HasPrefix(l, "postgresql://") {
+		driver = "postgres"
+	}
+	return CheckSQLFor(driver, stmt)
+}
+
 // Answer checks the statement, runs it and returns the text for the agent; no error text carries the password of the URL.
 func (s *Source) Answer(ctx context.Context, in QueryArgs) (string, error) {
 	pw := Password(s.URL)
 	fail := func(err error) (string, error) { return "", errors.New(Redact(err.Error(), pw)) }
-	stmt, err := CheckSQL(in.SQL)
+	stmt, err := s.Check(in.SQL)
 	if err != nil {
 		return fail(err)
 	}
@@ -369,6 +379,7 @@ func openDB(raw, database string) (*sql.DB, string, error) {
 		}
 		cfg.ConnectTimeout = 5 * time.Second
 		cfg.RuntimeParams["default_transaction_read_only"] = "on" // the session is read-only; runQuery also opens each query with BEGIN READ ONLY
+		cfg.RuntimeParams["standard_conforming_strings"] = "on"   // the guard reads 'a\b' without escapes, as the server must
 		cfg.RuntimeParams["statement_timeout"] = strconv.Itoa(int(QueryTimeout.Milliseconds()))
 		if database != "" { // a tenant is a schema: the server sets it, the statement of the user never does
 			if !ValidName.MatchString(database) {

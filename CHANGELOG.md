@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.27 — 2026-12-09
+
+**The SQL guard also reads PostgreSQL.** `query` on `postgres://` is read under PostgreSQL's rules; MySQL and SQLite keep the pair of readings they had.
+
+- **Changed:** `CheckSQLFor(driver, sql)`: for `postgres` the text is read as PostgreSQL reads it (`$$…$$` and `$tag$…$tag$`, `E'…'` with backslash escapes, nested `/* */`, `#` as an operator, `U&"…"` refused). Elsewhere, and for `CheckSQL` (used by `code rows` and `code snap`), it is still MySQL and SQLite at once.
+- **Refused in every reading:** `WITH` ending in `MERGE`, `FOR NO KEY UPDATE` and `FOR KEY SHARE`, `EXPLAIN ANALYZE` (also on MySQL: it runs the statement), and the functions `pg_read_file`, `pg_read_binary_file`, `pg_ls_dir`, `lo_*`, `dblink*`, `set_config`, `nextval`, `setval`, `pg_advisory*`, `pg_try_advisory*`, `pg_terminate_backend`, `pg_cancel_backend`, `pg_sleep*`. `COPY` was already refused by the first-word list. The session also sets `standard_conforming_strings=on`.
+- **Changed:** `code snap` and `code rows` (leftovers) read the statement under the guard of the source's engine (`Source.Check`), and `check`, `snap` and `rows` open their transaction read-only on PostgreSQL too (`db.For(driver).ReadOnly()`). Before, a postgres source passed `SELECT $$ ' $$, pg_advisory_lock(1) -- '` through the blind guard.
+- **Checked:** `go vet`, `go test -race`, a table of attacks and of reads that must pass. **Not checked:** against a live PostgreSQL.
+
 ## 0.7.26 — 2026-12-09
 
 **`query` (and what reuses `internal/db`: `check`, `code fields/rows/snap`) opens `postgres://` and `postgresql://` URLs.** MySQL and SQLite print and run exactly what they did.

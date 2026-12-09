@@ -55,7 +55,7 @@ func (c *Tool) readTx(ctx context.Context, tenant, stmt string, params []any, sc
 	}
 	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
 	defer cancel()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: db.For(driver).ReadOnly()})
 	if err != nil {
 		return err
 	}
@@ -369,11 +369,7 @@ func (c *Tool) leftovers(ctx context.Context, args map[string]any) (string, erro
 		return "", err
 	}
 	count := func(where string) (string, error) {
-		stmt, err := db.CheckSQL(fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s", table, where))
-		if err != nil {
-			return "", err
-		}
-		_, rows, err := c.readAll(ctx, stmt, input.Str(args, "tenant"))
+		_, _, rows, err := c.readAll(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s", table, where), input.Str(args, "tenant"))
 		if err != nil {
 			return "", err
 		}
@@ -417,11 +413,7 @@ func (c *Tool) leftovers(ctx context.Context, args map[string]any) (string, erro
 		if markCol != "" {
 			where += fmt.Sprintf(" AND (%s IS NULL OR %s <> '%s')", markCol, markCol, markVal)
 		}
-		stmt, err := db.CheckSQL(fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d", idCol, table, where, idCol, maxLeftoverIDs+1))
-		if err != nil {
-			return "", err
-		}
-		_, rows, err := c.readAll(ctx, stmt, input.Str(args, "tenant"))
+		_, _, rows, err := c.readAll(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d", idCol, table, where, idCol, maxLeftoverIDs+1), input.Str(args, "tenant"))
 		if err != nil {
 			return "", err
 		}

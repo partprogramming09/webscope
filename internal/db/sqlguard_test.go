@@ -203,3 +203,54 @@ func TestAWithThatEndsInAWriteIsRefusedByTheGuardItselfAndATableFunctionIsNot(t 
 		}
 	}
 }
+
+func TestGuardRefusesPostgresAttacks(t *testing.T) {
+	cases := []struct{ name, sql string }{
+		{"with delete", "WITH x AS (DELETE FROM t RETURNING *) SELECT 1"},
+		{"with merge", "WITH x AS (MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE RETURNING 1) SELECT 1"},
+		{"pg_read_file", "SELECT pg_read_file('/etc/passwd')"},
+		{"pg_ls_dir", "SELECT pg_ls_dir('.')"},
+		{"copy", "COPY t TO PROGRAM 'id'"},
+		{"set_config", "SELECT set_config('search_path','x',false)"},
+		{"nextval", "SELECT nextval('s')"},
+		{"nested comment hides a statement", "SELECT 1 /* /* */ ; DELETE FROM t; */"},
+		{"hash operator then a second statement", "SELECT 1 # 2\n; DELETE FROM t"},
+		{"for no key update", "SELECT * FROM t FOR NO KEY UPDATE"},
+		{"for key share", "SELECT * FROM t FOR KEY SHARE"},
+		{"explain analyze", "EXPLAIN ANALYZE SELECT 1"},
+		{"advisory lock", "SELECT pg_advisory_lock(1)"},
+		{"terminate", "SELECT pg_terminate_backend(1)"},
+		{"sleep", "SELECT pg_sleep(100)"},
+		{"large object", "SELECT lo_import('/etc/passwd')"},
+		{"dblink", "SELECT dblink('x','DELETE FROM t')"},
+		{"quoted function", `SELECT "pg_read_file"('/etc/passwd')`},
+		{"dollar quote hides nothing", "SELECT $$a$$; DELETE FROM t"},
+	}
+	for _, c := range cases {
+		if _, err := CheckSQL(c.sql); err == nil {
+			t.Errorf("%s: CheckSQL(%q) passed", c.name, c.sql)
+		}
+		// PostgreSQL alone reads the nested comment as one comment, so that text is a harmless read there; the blind reading must still refuse it.
+		if _, err := CheckSQLFor("postgres", c.sql); err == nil && c.name != "nested comment hides a statement" {
+			t.Errorf("%s: CheckSQLFor(postgres, %q) passed", c.name, c.sql)
+		}
+	}
+}
+
+func TestGuardAcceptsPostgresReads(t *testing.T) {
+	cases := []struct{ name, driver, sql string }{
+		{"dollar quote", "postgres", "SELECT $$a;b$$"},
+		{"dollar tag", "postgres", "SELECT $q$ it's; \\ $q$, 1"},
+		{"escape string", "postgres", `SELECT E'a\';b'`},
+		{"plain backslash string", "postgres", `SELECT 'a\'`},
+		{"nested comment", "postgres", "SELECT 1 /* a /* b */ ; */"},
+		{"quoted keyword", "", `SELECT "select" FROM t`},
+		{"column that starts with lo_", "postgres", "SELECT lo_total FROM t"},
+		{"cast", "postgres", "SELECT '1'::int"},
+	}
+	for _, c := range cases {
+		if _, err := CheckSQLFor(c.driver, c.sql); err != nil {
+			t.Errorf("%s: %q refused: %v", c.name, c.sql, err)
+		}
+	}
+}

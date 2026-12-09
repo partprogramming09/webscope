@@ -183,7 +183,7 @@ func (c *Tool) row(ctx context.Context, in checkArgs, cols []string) (map[string
 	}
 	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
 	defer cancel()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: db.For(driver).ReadOnly()})
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (c *Tool) listNames(ctx context.Context, in checkArgs) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
 	defer cancel()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: db.For(driver).ReadOnly()})
 	if err != nil {
 		return "", err
 	}
