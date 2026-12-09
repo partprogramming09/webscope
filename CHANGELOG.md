@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.26 — 2026-12-09
+
+**`query` (and what reuses `internal/db`: `check`, `code fields/rows/snap`) opens `postgres://` and `postgresql://` URLs.** MySQL and SQLite print and run exactly what they did.
+
+- **Changed:** `internal/db/dialect.go` holds what differs per engine (catalog queries for the column and table hints, `code fields`, identifier quoting, placeholders, read-only). The session sets `default_transaction_read_only=on` and `statement_timeout` 15 s, and each query runs in `BEGIN READ ONLY`. A tenant is a PostgreSQL schema: the server sets `search_path` to the quoted name (`"` doubled); the user's statement never does. New dependency: `github.com/jackc/pgx/v5` (stdlib driver).
+- **Changed:** failures with SQLSTATE 28P01/28000 (access refused), 42P01 (no table) and 42703 (no column) get the same «Next:» and hints as MySQL's. A malformed PostgreSQL URL says nothing of the URL, which carries the password.
+- **Checked:** `go vet`, `go test -race`, the password never shown for an unreachable or malformed URL. **Not checked:** anything against a live PostgreSQL (none here; the CI job `postgres` runs the tests with `WEBSCOPE_TEST_PG`). The guard still reads only MySQL and SQLite rules until 0.7.27, so do not point webscope at PostgreSQL with a user that can write before that version.
+
 ## 0.7.25 — 2026-12-09
 
 **`map_back` and `map` answer on any stack through a generic adapter, marked as an estimate.** Output for Laravel modules + Vue modules is unchanged (checked byte for byte on a real project).

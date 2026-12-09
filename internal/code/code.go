@@ -290,15 +290,31 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
 	defer cancel()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: db.For(driver).ReadOnly()})
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	type col struct{ name, kind, null, def string }
 	var cols []col
-	if driver == "mysql" {
-		rows, err := tx.QueryContext(ctx, "SHOW COLUMNS FROM `"+table+"`")
+	dl := db.For(driver)
+	if driver == "postgres" {
+		rows, err := tx.QueryContext(ctx, dl.Fields(table))
+		if err != nil {
+			return "", err
+		}
+		for rows.Next() {
+			var n, t, null string
+			var d sql.NullString
+			if err := rows.Scan(&n, &t, &null, &d); err != nil {
+				rows.Close()
+				return "", err
+			}
+			cols = append(cols, col{n, t, null, d.String})
+		}
+		rows.Close()
+	} else if driver == "mysql" {
+		rows, err := tx.QueryContext(ctx, dl.Fields(table))
 		if err != nil {
 			return "", err
 		}
@@ -313,7 +329,7 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 		}
 		rows.Close()
 	} else {
-		rows, err := tx.QueryContext(ctx, "PRAGMA table_info(`"+table+"`)")
+		rows, err := tx.QueryContext(ctx, dl.Fields(table))
 		if err != nil {
 			return "", err
 		}
@@ -339,7 +355,7 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 	sel := []string{"COUNT(*)"}
 	for _, k := range cols {
 		if db.ValidName.MatchString(k.name) {
-			sel = append(sel, "SUM(CASE WHEN `"+k.name+"` IS NOT NULL AND CAST(`"+k.name+"` AS CHAR) <> '' THEN 1 ELSE 0 END)")
+			sel = append(sel, "SUM(CASE WHEN "+dl.Quote(k.name)+" IS NOT NULL AND CAST("+dl.Quote(k.name)+" AS "+dl.TextType()+") <> '' THEN 1 ELSE 0 END)")
 		} else {
 			sel = append(sel, "NULL")
 		}
@@ -349,7 +365,7 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT "+strings.Join(sel, ", ")+" FROM `"+table+"`").Scan(ptrs...); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT "+strings.Join(sel, ", ")+" FROM "+dl.Quote(table)).Scan(ptrs...); err != nil {
 		return "", err
 	}
 	total := vals[0].String

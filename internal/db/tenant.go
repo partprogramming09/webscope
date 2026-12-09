@@ -16,12 +16,12 @@ var ValidName = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 func tenantDatabase(ctx context.Context, db *sql.DB, driver, lookup, tenant string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: For(driver).ReadOnly()})
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, lookup, tenant)
+	rows, err := tx.QueryContext(ctx, For(driver).Params(lookup), tenant)
 	if err != nil {
 		return "", fmt.Errorf("tenant lookup failed: %w", err)
 	}

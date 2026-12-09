@@ -25,3 +25,24 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race -count=1 ./...
+
+  # Services run only on Linux runners, so PostgreSQL gets its own job; on macOS the postgres tests skip (WEBSCOPE_TEST_PG is not set).
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: webscope
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      WEBSCOPE_TEST_PG: postgres://postgres:ci@localhost:5432/webscope?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race -count=1 -run 'TestPostgres' -v ./internal/db
