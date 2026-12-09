@@ -2,6 +2,13 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.29 — 2026-12-09
+
+- **Regression fixed.** 0.7.28 refused any quoted name that began with a refused family, so `SELECT `lo_id` FROM orders`, `SELECT "lo_id" FROM orders` and ``WHERE msg = "pg_sleep"`` (a literal in MySQL), which main accepts, failed. A quoted name now counts as a family only when a `(` follows it (a call, comments between them included), as unquoted code already did; the exact list still holds between quotes.
+- `pg_stat_reset` and `pg_stat_reset_*` are refused (they erase server statistics).
+- `Quote` doubles the engine's quote character inside the name (defence in depth: names already pass `ValidName`).
+- Checked: guard and `Quote` tables, `go vet`, `go test -race` on `internal/db`, `internal/code`, `internal/check`. Not checked: a live PostgreSQL.
+
 ## 0.7.28 — 2026-12-09
 
 - **Guard bypass closed.** Quoted names were read with a regex over the raw statement, so a `"` inside a literal or a comment shifted the pairs and `SELECT '"', "pg_sleep"(10)` passed. Names between quotes now come out of the same pass that blanks literals and comments, per engine (MySQL, SQLite, PostgreSQL).

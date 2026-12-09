@@ -319,3 +319,43 @@ func TestParamsNumbersOnlyRealPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardQuotedNamesRefuseFamiliesOnlyWhenCalled(t *testing.T) {
+	cases := []struct {
+		driver, sql string
+		ok          bool
+	}{
+		{"", "SELECT `lo_id` FROM orders", true},
+		{"", `SELECT "lo_id" FROM orders`, true},
+		{"", `SELECT * FROM logs WHERE msg = "pg_sleep"`, true},
+		{"postgres", `SELECT "lo_id" FROM orders`, true},
+		{"postgres", `SELECT "pg_stat_reset_x" FROM orders`, true},
+		{"postgres", `SELECT "lo_import"(1)`, false},
+		{"postgres", `SELECT "pg_sleep"(1)`, false},
+		{"postgres", `SELECT "pg_sleep" /* c */ (1)`, false},
+		{"postgres", `SELECT "pg_stat_file"`, false},
+		{"postgres", `SELECT pg_stat_reset()`, false},
+		{"postgres", `SELECT pg_stat_reset_shared('bgwriter')`, false},
+		{"postgres", `SELECT "pg_stat_reset_single_table_counters"(1)`, false},
+	}
+	for _, c := range cases {
+		_, err := CheckSQLFor(c.driver, c.sql)
+		if (err == nil) != c.ok {
+			t.Errorf("%s %q: ok=%v, err=%v", c.driver, c.sql, c.ok, err)
+		}
+	}
+}
+
+func TestQuoteDoublesTheQuoteOfTheEngine(t *testing.T) {
+	cases := []struct{ driver, in, want string }{
+		{"postgres", `a"b`, `"a""b"`},
+		{"mysql", "a`b", "`a``b`"},
+		{"sqlite", "a`b", "`a``b`"},
+		{"postgres", "t", `"t"`},
+	}
+	for _, c := range cases {
+		if got := For(c.driver).Quote(c.in); got != c.want {
+			t.Errorf("%s Quote(%q) = %q, want %q", c.driver, c.in, got, c.want)
+		}
+	}
+}

@@ -54,7 +54,7 @@ func (d Dialect) Quote(name string) string {
 	if d.driver == "postgres" {
 		return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 	}
-	return "`" + name + "`"
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }
 
 // TextType is the type to CAST a value to for a comparison with ”.
@@ -66,7 +66,7 @@ func (d Dialect) TextType() string {
 }
 
 // Params writes the placeholders of query as the engine wants them: PostgreSQL numbers them ($1…), the others keep "?". A "?" inside a '…' literal or a
-// "…" identifier is text, not a placeholder, and stays as it is.
+// "…" identifier is text, not a placeholder, and stays as it is. Params only receives SQL we built: no comments and no $n of its own.
 func (d Dialect) Params(query string) string {
 	if d.driver != "postgres" {
 		return query

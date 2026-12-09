@@ -90,8 +90,10 @@ func checkDialect(stmt string, eng engine) (string, error) {
 		return "", fmt.Errorf("%s is not allowed: it reads files, opens other connections, takes locks that others wait for or sleeps", strings.ToUpper(strings.TrimRight(m, "( \t\r\n")))
 	}
 	// A function name can be written between quotes (MySQL runs `load_file`(...)): look inside the quoted names too, as mask read them.
-	for _, n := range names {
-		if refused(n) || refusedPrefix.MatchString(n) {
+	// An exact name counts anywhere; a family prefix only when called, as refusedCall does: `lo_id` is a column and "pg_sleep" a MySQL literal.
+	for _, q := range names {
+		n := q.text
+		if refused(n) || q.called && refusedPrefix.MatchString(n) {
 			return "", fmt.Errorf("%s is not allowed, even between quotes", strings.ToUpper(strings.TrimSpace(n)))
 		}
 	}
@@ -101,7 +103,7 @@ func checkDialect(stmt string, eng engine) (string, error) {
 // refusedFamilies are name prefixes: large objects, dblink, advisory locks (they outlive a rollback), sleeping, reading or listing server files
 // (pg_ls_*, pg_read_*, pg_file_* of adminpack, which writes files even in a READ ONLY transaction), and the *_to_xml functions that run the text of
 // a query or cursor the guard never sees.
-const refusedFamilies = `lo_|dblink|pg_advisory|pg_try_advisory|pg_sleep|pg_ls_|pg_read_|pg_file_|pg_log_backend|query_to_xml|cursor_to_xml`
+const refusedFamilies = `pg_stat_reset|lo_|dblink|pg_advisory|pg_try_advisory|pg_sleep|pg_ls_|pg_read_|pg_file_|pg_log_backend|query_to_xml|cursor_to_xml`
 
 // refusedCall matches the PostgreSQL function families refused by prefix; lo_ starts plenty of column names, so it counts only when called.
 var (
@@ -117,11 +119,18 @@ func lockClause(seen []string) bool {
 }
 
 // refused says whether w is a word the guard never lets through: PRAGMA can switch off the read-only mode of SQLite even after EXPLAIN.
+// quotedName is an identifier read between quotes; called says a "(" follows it, so it is a function call.
+type quotedName struct {
+	text   string
+	end    int
+	called bool
+}
+
 func refused(w string) bool {
 	switch strings.ToUpper(strings.TrimSpace(w)) {
 	case "LOAD_FILE", "GET_LOCK", "PRAGMA", "ATTACH", "DETACH",
 		"PG_READ_FILE", "PG_READ_BINARY_FILE", "PG_LS_DIR", "SET_CONFIG", "NEXTVAL", "SETVAL", "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND",
-		"PG_STAT_FILE", "PG_RELOAD_CONF", "PG_ROTATE_LOGFILE", "PG_PROMOTE", "PG_SWITCH_WAL", "PG_CREATE_RESTORE_POINT":
+		"PG_STAT_FILE", "PG_RELOAD_CONF", "PG_ROTATE_LOGFILE", "PG_PROMOTE", "PG_SWITCH_WAL", "PG_CREATE_RESTORE_POINT", "PG_STAT_RESET":
 		return true
 	}
 	return false
@@ -169,10 +178,10 @@ func firstWord(code string) string {
 // is not read as code. It refuses an unterminated quote or comment, and the executable comments /*! ... */ that MySQL runs as code.
 // The rules are those of eng: SQLite has [bracket] identifiers and no backslash escapes; PostgreSQL has $tag$ quotes, E” strings, nested comments
 // and # as an operator, and reads plain strings without backslash escapes (the session sets standard_conforming_strings=on).
-func mask(s string, eng engine) (string, []string, error) {
+func mask(s string, eng engine) (string, []quotedName, error) {
 	sqlite, pg := eng == engineSQLite, eng == enginePostgres
 	b := []byte(s)
-	var names []string // what sits between quotes as an identifier, read in the same pass that masks literals and comments
+	var names []quotedName // what sits between quotes as an identifier, read in the same pass that masks literals and comments
 	isIdent := func(k int) bool {
 		return k >= 0 && (b[k] == '_' || b[k] == '$' || b[k] >= '0' && b[k] <= '9' || b[k] >= 'a' && b[k] <= 'z' || b[k] >= 'A' && b[k] <= 'Z' || b[k] >= 0x80)
 	}
@@ -216,7 +225,7 @@ func mask(s string, eng engine) (string, []string, error) {
 				return "", nil, errors.New("unterminated quote")
 			}
 			if c != '\'' {
-				names = append(names, strings.ReplaceAll(string(b[i+1:j]), string([]byte{c, c}), string(c)))
+				names = append(names, quotedName{text: strings.ReplaceAll(string(b[i+1:j]), string([]byte{c, c}), string(c)), end: j + 1})
 			}
 			blank(i+1, j)
 			i = j + 1
@@ -228,7 +237,7 @@ func mask(s string, eng engine) (string, []string, error) {
 			if j >= len(b) {
 				return "", nil, errors.New("unterminated [identifier]")
 			}
-			names = append(names, string(b[i+1:j]))
+			names = append(names, quotedName{text: string(b[i+1 : j]), end: j + 1})
 			blank(i+1, j)
 			i = j + 1
 		case (c == '#' && !pg) || (c == '-' && i+1 < len(b) && b[i+1] == '-' && (sqlite || pg || i+2 >= len(b) || strings.IndexByte(" \t\r\n", b[i+2]) >= 0)): // MySQL: -- needs a space after it; SQLite: it is always a comment. # is a comment for MySQL and an illegal token for SQLite (the statement fails to prepare, nothing runs).
@@ -262,6 +271,13 @@ func mask(s string, eng engine) (string, []string, error) {
 		default:
 			i++
 		}
+	}
+	for k := range names { // after masking, comments between the name and its "(" are blanks
+		e := names[k].end
+		for e < len(b) && strings.IndexByte(" \t\r\n", b[e]) >= 0 {
+			e++
+		}
+		names[k].called = e < len(b) && b[e] == '('
 	}
 	return string(b), names, nil
 }
