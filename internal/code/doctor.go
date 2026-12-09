@@ -71,6 +71,14 @@ func (c *Tool) doctor(ctx context.Context) string {
 	folder("WEBSCOPE_BACKEND", c.Backend, "needs it: code consumers, map_back, contract, legacy columns", true)
 	folder("WEBSCOPE_FRONT", c.Front, "needs it: code map, contract, flows", true)
 	folder("WEBSCOPE_LEGACY", c.Legacy, "needs it: code legacy", true)
+	if c.Backend != "" || c.Front != "" {
+		st := c.stack()
+		detail := "back by " + st.BackBy + "; front by " + st.FrontBy
+		if st.Note != "" {
+			detail += "; " + st.Note
+		}
+		add("Stack", st.Back.Name()+"/"+st.Front.Name(), detail)
+	}
 	for _, u := range strings.Split(os.Getenv("WEBSCOPE_UPLOADS"), ",") {
 		if u = strings.TrimSpace(u); u != "" {
 			folder("WEBSCOPE_UPLOADS", u, "", false)

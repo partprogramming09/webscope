@@ -27,6 +27,15 @@ var (
 	i18nRe     = regexp.MustCompile(`\$?\bt\(\s*['"]([^'"]+)`)
 )
 
+// vueModules is the exact frontend adapter: src/modules with Routes.ts files.
+type vueModules struct{}
+
+func (vueModules) Name() string { return "vue-modules" }
+func (vueModules) Exact() bool  { return true }
+func (vueModules) Modules(base string) (map[string]*frontModule, []string, error) {
+	return indexModules(base)
+}
+
 // frontRoute is a route of a Routes.ts file; at is "file:line" relative to the modules folder.
 type frontRoute struct{ path, name, view, at string }
 
@@ -159,12 +168,19 @@ func (c *Tool) mapFrontRaw(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	mods, names, err := indexModules(base)
+	front := c.stack().Front
+	mods, names, err := front.Modules(base)
 	if err != nil {
 		return "", err
 	}
-	walk, _ := args["walkthrough"].(bool)
+	walkArg, _ := args["walkthrough"].(bool)
+	walk := walkArg && front.Exact()
 	out := []string{fmt.Sprintf("Frontend of «%s»: routes (screens), api (calls to the backend), composables and stores. Next: map_back.", echo(filter))}
+	tag := ""
+	if !front.Exact() {
+		out[0] = fmt.Sprintf("Frontend of «%s»: routes and api calls read from the source text (%s adapter, estimate: no code runs). Next: map_back.", echo(filter), front.Name())
+		tag = " (estimate)"
+	}
 	for _, n := range names {
 		if !strings.Contains(n, filter) {
 			continue
@@ -172,7 +188,7 @@ func (c *Tool) mapFrontRaw(args map[string]any) (string, error) {
 		m := mods[n]
 		out = append(out, "## "+n)
 		for _, r := range m.routes {
-			out = append(out, fmt.Sprintf("route %s (%s) -> %s  %s", r.path, r.name, r.view, r.at))
+			out = append(out, fmt.Sprintf("route %s (%s) -> %s  %s%s", r.path, r.name, r.view, r.at, tag))
 		}
 		if walk {
 			out = append(out, fmt.Sprintf("api total %d", len(m.calls)))
@@ -180,7 +196,10 @@ func (c *Tool) mapFrontRaw(args map[string]any) (string, error) {
 			continue
 		}
 		for _, call := range m.calls {
-			out = append(out, "api "+call)
+			out = append(out, "api "+call+tag)
+		}
+		if !front.Exact() {
+			continue
 		}
 		for _, x := range m.composables {
 			out = append(out, "composable "+x)

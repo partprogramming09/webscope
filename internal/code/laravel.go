@@ -24,6 +24,16 @@ var (
 	resource    = []struct{ name, verb, suffix string }{{"index", "GET", ""}, {"store", "POST", ""}, {"show", "GET", "/{}"}, {"update", "PUT", "/{}"}, {"destroy", "DELETE", "/{}"}}
 )
 
+// laravelModules is the exact backend adapter: Routes/*.php under app/Modules.
+type laravelModules struct{}
+
+func (laravelModules) Name() string   { return "laravel-modules" }
+func (laravelModules) Exact() bool    { return true }
+func (laravelModules) Exts() []string { return []string{".php"} }
+func (laravelModules) Routes(files []string, all fsx.Lines) []backRoute {
+	return fileRoutes(files, all)
+}
+
 // backRoute is a route of the backend; action is "Class@method".
 type backRoute struct{ method, uri, action string }
 
@@ -289,6 +299,10 @@ func (c *Tool) mapBack(args map[string]any) (string, error) {
 	if c.Backend == "" {
 		return "", errors.New("WEBSCOPE_BACKEND is not set")
 	}
+	st := c.stack()
+	if !st.Back.Exact() {
+		return c.mapBackGeneric(st, query, reqMethod, captured)
+	}
 	noFront := c.Front == ""
 	base, froot, err := c.frontBase()
 	if err != nil && !noFront {
@@ -298,10 +312,10 @@ func (c *Tool) mapBack(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	routes := fileRoutes(files, fsx.Lines{})
+	routes := st.Back.Routes(files, fsx.Lines{})
 	mods, names := map[string]*frontModule{}, []string(nil)
 	if !noFront {
-		if mods, names, err = indexModules(base); err != nil {
+		if mods, names, err = st.Front.Modules(base); err != nil {
 			return "", err
 		}
 	}
