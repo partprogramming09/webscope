@@ -151,6 +151,14 @@ func value(v any, present bool) (text string, empty bool) {
 	return string(b), false
 }
 
+func quoteAll(dl db.Dialect, names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = dl.Quote(n)
+	}
+	return out
+}
+
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 type seen struct {
@@ -175,20 +183,21 @@ func (c *Tool) row(ctx context.Context, in checkArgs, cols []string) (map[string
 	if err != nil {
 		return nil, err
 	}
+	dl := db.For(driver)
 	var conds []string
 	var vals []any
 	for _, k := range slices.Sorted(maps.Keys(in.Where)) {
-		conds = append(conds, "`"+k+"` = ?")
+		conds = append(conds, dl.Quote(k)+" = ?")
 		vals = append(vals, in.Where[k])
 	}
 	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
 	defer cancel()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: db.For(driver).ReadOnly()})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT `"+strings.Join(cols, "`, `")+"` FROM `"+in.Table+"` WHERE "+strings.Join(conds, " AND ")+" LIMIT 2", vals...)
+	rows, err := tx.QueryContext(ctx, dl.Params("SELECT "+strings.Join(quoteAll(dl, cols), ", ")+" FROM "+dl.Quote(in.Table)+" WHERE "+strings.Join(conds, " AND ")+" LIMIT 2"), vals...)
 	if err != nil {
 		return nil, err
 	}
@@ -254,12 +263,12 @@ func (c *Tool) listNames(ctx context.Context, in checkArgs) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
 	defer cancel()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: db.For(driver).ReadOnly()})
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT * FROM `"+in.Table+"` LIMIT 0")
+	rows, err := tx.QueryContext(ctx, "SELECT * FROM "+db.For(driver).Quote(in.Table)+" LIMIT 0")
 	if err != nil {
 		return "", err
 	}

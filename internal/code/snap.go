@@ -56,15 +56,25 @@ func capCell(s string) string {
 	return fmt.Sprintf("%s…#%x", s[:n], sha256.Sum256([]byte(s)))
 }
 
-// readAll runs a checked read-only statement and returns its columns and rows; more than maxSnapRows is an error, not a partial snapshot.
-func (c *Tool) readAll(ctx context.Context, stmt, tenant string) ([]string, [][]string, error) {
+// readAll checks a statement under the guard of the source's engine, runs it read-only and returns it checked with its columns and rows; more than
+// maxSnapRows is an error, not a partial snapshot.
+func (c *Tool) readAll(ctx context.Context, raw, tenant string) (string, []string, [][]string, error) {
+	stmt, err := c.Src.Check(raw)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	cols, rows, err := c.readChecked(ctx, stmt, tenant)
+	return stmt, cols, rows, err
+}
+
+func (c *Tool) readChecked(ctx context.Context, stmt, tenant string) ([]string, [][]string, error) {
 	conn, driver, err := c.Src.Open(ctx, tenant)
 	if err != nil {
 		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
 	defer cancel()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: db.For(driver).ReadOnly()})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -179,12 +189,8 @@ func (c *Tool) snapSave(ctx context.Context, args map[string]any) (string, error
 	if !snapName.MatchString(name) {
 		return "", fmt.Errorf("the snapshot name %q is not valid: letters, digits, _ and - up to 40", name)
 	}
-	stmt, err := db.CheckSQL(input.Str(args, "sql"))
-	if err != nil {
-		return "", err
-	}
 	tenant := input.Str(args, "tenant")
-	cols, rows, err := c.readAll(ctx, stmt, tenant)
+	stmt, cols, rows, err := c.readAll(ctx, input.Str(args, "sql"), tenant)
 	if err != nil {
 		return "", err
 	}
@@ -232,7 +238,7 @@ func (c *Tool) snapDiff(ctx context.Context, args map[string]any) (string, error
 		slices.Sort(known)
 		return "", fmt.Errorf("no snapshot named %q (kept: %s)", name, strings.Join(known, ", "))
 	}
-	cols, rows, err := c.readAll(ctx, s.sql, s.tenant)
+	_, cols, rows, err := c.readAll(ctx, s.sql, s.tenant)
 	if err != nil {
 		return "", err
 	}

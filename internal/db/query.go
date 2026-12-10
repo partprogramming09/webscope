@@ -10,12 +10,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
@@ -147,7 +150,7 @@ func (s *Source) OnlyTenant(ctx context.Context) string {
 // TenantHint is what to add to the error of a call with no tenant when a table is missing: the tables of the app are in the tenant's database, with the host
 // names of the central one. It is "" with a tenant and for any other error.
 func (s *Source) TenantHint(ctx context.Context, msg, tenant string) string {
-	if tenant != "" || !(strings.Contains(msg, "Error 1146") || strings.Contains(msg, "no such table")) {
+	if tenant != "" || !(strings.Contains(msg, "Error 1146") || strings.Contains(msg, "no such table") || strings.Contains(msg, "SQLSTATE 42P01")) {
 		return ""
 	}
 	hint := "; the call named no tenant, so it read the central database: pass tenant to read the one of the app"
@@ -157,11 +160,21 @@ func (s *Source) TenantHint(ctx context.Context, msg, tenant string) string {
 	return hint
 }
 
+// Check is CheckSQLFor with the engine the URL names, known before any connection: the text is read under PostgreSQL's rules only when PostgreSQL
+// will run it, and under the blind MySQL-and-SQLite pair otherwise. Every read of user SQL goes through it.
+func (s *Source) Check(stmt string) (string, error) {
+	driver := ""
+	if l := strings.ToLower(s.URL); strings.HasPrefix(l, "postgres://") || strings.HasPrefix(l, "postgresql://") {
+		driver = "postgres"
+	}
+	return CheckSQLFor(driver, stmt)
+}
+
 // Answer checks the statement, runs it and returns the text for the agent; no error text carries the password of the URL.
 func (s *Source) Answer(ctx context.Context, in QueryArgs) (string, error) {
 	pw := Password(s.URL)
 	fail := func(err error) (string, error) { return "", errors.New(Redact(err.Error(), pw)) }
-	stmt, err := CheckSQL(in.SQL)
+	stmt, err := s.Check(in.SQL)
 	if err != nil {
 		return fail(err)
 	}
@@ -189,7 +202,7 @@ func (s *Source) Annotate(ctx context.Context, conn *sql.DB, driver, stmt, tenan
 
 var (
 	fromTable   = regexp.MustCompile("(?i)\\b(?:from|join)\\s+((?:[`\"]?[\\p{L}\\p{N}_$]+[`\"]?\\.)?[`\"]?[\\p{L}\\p{N}_$]+[`\"]?)")
-	badColumn   = regexp.MustCompile(`Unknown column '([^']+)'|no such column: (\S+)`)
+	badColumn   = regexp.MustCompile(`Unknown column '([^']+)'|no such column: (\S+)|column "([^"]+)" does not exist`)
 	maxHintCols = 40 // column names shown in all, spread over the tables
 	maxHintTabs = 5
 )
@@ -197,20 +210,17 @@ var (
 // columnHint is the text appended to an unknown-column or unknown-table error: the real columns of the tables in the statement's FROM and JOIN
 // that exist, those that resemble the missing column first. "" when the error is another one or no table is found; commas in FROM are not read.
 func columnHint(ctx context.Context, db *sql.DB, driver, stmt, msg string) string {
-	if !strings.Contains(msg, "Error 1054") && !strings.Contains(msg, "no such column") && !strings.Contains(msg, "Error 1146") && !strings.Contains(msg, "no such table") {
+	if !strings.Contains(msg, "Error 1054") && !strings.Contains(msg, "no such column") && !strings.Contains(msg, "Error 1146") && !strings.Contains(msg, "no such table") && !strings.Contains(msg, "SQLSTATE 42703") && !strings.Contains(msg, "SQLSTATE 42P01") {
 		return ""
 	}
 	want := ""
 	if m := badColumn.FindStringSubmatch(msg); m != nil {
-		want = strings.ToLower(m[1] + m[2])
+		want = strings.ToLower(m[1] + m[2] + m[3])
 		want = want[strings.LastIndex(want, ".")+1:]
 	}
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	q := "SELECT name FROM pragma_table_info(?)"
-	if driver == "mysql" {
-		q = "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
-	}
+	q := For(driver).Columns()
 	var names, parts, every []string
 	for _, m := range fromTable.FindAllStringSubmatch(stmt, -1) {
 		if name := strings.Trim(m[1][strings.LastIndex(m[1], ".")+1:], "`\""); !slices.Contains(names, name) && len(names) < maxHintTabs {
@@ -252,7 +262,7 @@ func columnHint(ctx context.Context, db *sql.DB, driver, stmt, msg string) strin
 	return closest(want, every) + ". Columns of the tables in FROM/JOIN: " + strings.Join(parts, "; ")
 }
 
-var badTable = regexp.MustCompile(`Table '(?:[^'.]*\.)?([^']+)' doesn't exist|no such table: (\S+)`)
+var badTable = regexp.MustCompile(`Table '(?:[^'.]*\.)?([^']+)' doesn't exist|no such table: (\S+)|relation "(?:[^".]*\.)?([^"]+)" does not exist`)
 
 const maxHintPrefixTables = 15
 
@@ -263,14 +273,10 @@ func tableHint(ctx context.Context, db *sql.DB, driver, msg string) string {
 	if m == nil {
 		return ""
 	}
-	want := strings.ToLower(m[1] + m[2])
+	want := strings.ToLower(m[1] + m[2] + m[3])
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	q := "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name"
-	if driver == "mysql" {
-		q = "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME"
-	}
-	rows, err := db.QueryContext(ctx, q)
+	rows, err := db.QueryContext(ctx, For(driver).Tables())
 	if err != nil {
 		return ""
 	}
@@ -341,8 +347,8 @@ func editDistance(a, b string) int {
 	return row[len(y)]
 }
 
-// openDB opens mysql://user:password@host:port/db or sqlite:///path/to/file.db. The SQLite file is opened with query_only on. A non-empty
-// database replaces the one in the URL: the MySQL database name, or the SQLite file <database>.db in the same folder.
+// openDB opens mysql://user:password@host:port/db, postgres://user:password@host:port/db or sqlite:///path/to/file.db. The SQLite file is opened with query_only on. A non-empty
+// database replaces the one in the URL: the MySQL database name, the PostgreSQL schema (search_path), or the SQLite file <database>.db in the same folder.
 func openDB(raw, database string) (*sql.DB, string, error) {
 	if raw == "" {
 		return nil, "", errors.New("WEBSCOPE_DB_URL is not set")
@@ -366,6 +372,22 @@ func openDB(raw, database string) (*sql.DB, string, error) {
 			return nil, "", err
 		}
 		return sql.OpenDB(c), "mysql", nil
+	case "postgres", "postgresql":
+		cfg, err := pgx.ParseConfig(raw)
+		if err != nil { // pgx quotes the URL in its error: say nothing of it, it carries the password
+			return nil, "", errors.New("WEBSCOPE_DB_URL is not a valid PostgreSQL URL (postgres://user:password@host:5432/db)")
+		}
+		cfg.ConnectTimeout = 5 * time.Second
+		cfg.RuntimeParams["default_transaction_read_only"] = "on" // the session is read-only; runQuery also opens each query with BEGIN READ ONLY
+		cfg.RuntimeParams["standard_conforming_strings"] = "on"   // the guard reads 'a\b' without escapes, as the server must
+		cfg.RuntimeParams["statement_timeout"] = strconv.Itoa(int(QueryTimeout.Milliseconds()))
+		if database != "" { // a tenant is a schema: the server sets it, the statement of the user never does
+			if !ValidName.MatchString(database) {
+				return nil, "", errors.New("the schema name of the tenant is not valid")
+			}
+			cfg.RuntimeParams["search_path"] = `"` + strings.ReplaceAll(database, `"`, `""`) + `"`
+		}
+		return sql.OpenDB(stdlib.GetConnector(*cfg)), "postgres", nil
 	case "sqlite":
 		path := u.Host + u.Path
 		if database != "" {
@@ -374,7 +396,7 @@ func openDB(raw, database string) (*sql.DB, string, error) {
 		db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)") // mode=ro: the file is never written or created
 		return db, "sqlite", err
 	}
-	return nil, "", fmt.Errorf("unsupported database URL scheme %q: use mysql or sqlite", u.Scheme)
+	return nil, "", fmt.Errorf("unsupported database URL scheme %q: use mysql or sqlite, or postgres", u.Scheme)
 }
 
 // Password is the password inside a database URL, or "".
@@ -411,7 +433,7 @@ func rowLimit(n int) int {
 func runQuery(ctx context.Context, db *sql.DB, driver, stmt string, limit int) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver == "mysql"})
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: For(driver).ReadOnly()})
 	if err != nil {
 		return "", err
 	}
@@ -521,7 +543,7 @@ func ConnKind(msg string) string {
 		return "db_env"
 	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") || (strings.Contains(msg, "dial tcp") && strings.Contains(msg, "i/o timeout")):
 		return "db_conn" // a read that timed out (no "dial tcp") is a slow query, not a host that does not answer
-	case strings.Contains(msg, "Error 1045"):
+	case strings.Contains(msg, "Error 1045") || strings.Contains(msg, "SQLSTATE 28P01") || strings.Contains(msg, "SQLSTATE 28000"):
 		return "db_perm" // 1044 is access denied to one database (a tenant's), not a wrong user or password
 	}
 	return ""
@@ -532,16 +554,16 @@ func Failure(err error, tenant string) string {
 	next := "fix the statement or the connection (WEBSCOPE_DB_URL) and call again."
 	switch msg := err.Error(); {
 	case ConnKind(msg) == "db_env":
-		next = "set WEBSCOPE_DB_URL to a valid URL of the read-only database (mysql://user:password@host:3306/db) and restart the server; code(doctor) checks the whole setup in one call."
+		next = "set WEBSCOPE_DB_URL to a valid URL of the read-only database (mysql://user:password@host:3306/db, postgres://user:password@host:5432/db) and restart the server; code(doctor) checks the whole setup in one call."
 	case ConnKind(msg) == "db_conn":
 		next = "the database is not reachable at that address: start it or open its tunnel, check the host and port in WEBSCOPE_DB_URL; code(doctor) checks the setup in one call."
 	case ConnKind(msg) == "db_perm":
 		next = "the read-only user or its password was refused: check the user and password in WEBSCOPE_DB_URL and that the user may SELECT from this database; code(doctor) checks the setup in one call."
 	case writeVerb.MatchString(msg) || strings.Contains(msg, " is a write"):
 		next = "webscope never writes to the database: make the change through the screen (test rows start with ZZ_) and read the result with query."
-	case strings.Contains(msg, "Error 1054") || strings.Contains(msg, "no such column"):
+	case strings.Contains(msg, "Error 1054") || strings.Contains(msg, "no such column") || strings.Contains(msg, "SQLSTATE 42703"):
 		next = "that column does not exist: code(fields {table}) or SHOW COLUMNS FROM table lists the real ones; then call again."
-	case strings.Contains(msg, "Error 1146") || strings.Contains(msg, "no such table"):
+	case strings.Contains(msg, "Error 1146") || strings.Contains(msg, "no such table") || strings.Contains(msg, "SQLSTATE 42P01"):
 		next = "that table does not exist: SHOW TABLES LIKE '%word%' lists the tables; then call again."
 		if tenant != "" {
 			next = "that table does not exist in the database of tenant " + tenant + ": SHOW TABLES LIKE '%word%' lists its tables; a central table is read by calling without tenant."

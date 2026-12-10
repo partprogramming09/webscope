@@ -2,6 +2,37 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.29 — 2026-12-09
+
+- **Regression fixed.** 0.7.28 refused any quoted name that began with a refused family, so `SELECT `lo_id` FROM orders`, `SELECT "lo_id" FROM orders` and ``WHERE msg = "pg_sleep"`` (a literal in MySQL), which main accepts, failed. A quoted name now counts as a family only when a `(` follows it (a call, comments between them included), as unquoted code already did; the exact list still holds between quotes.
+- `pg_stat_reset` and `pg_stat_reset_*` are refused (they erase server statistics).
+- `Quote` doubles the engine's quote character inside the name (defence in depth: names already pass `ValidName`).
+- Checked: guard and `Quote` tables, `go vet`, `go test -race` on `internal/db`, `internal/code`, `internal/check`. Not checked: a live PostgreSQL.
+
+## 0.7.28 — 2026-12-09
+
+- **Guard bypass closed.** Quoted names were read with a regex over the raw statement, so a `"` inside a literal or a comment shifted the pairs and `SELECT '"', "pg_sleep"(10)` passed. Names between quotes now come out of the same pass that blanks literals and comments, per engine (MySQL, SQLite, PostgreSQL).
+- **More PostgreSQL functions refused**, bare, quoted or with a schema (`pg_catalog.x`): `pg_ls_*`, `pg_stat_file`, `pg_read_*`, `pg_file_*`, `pg_reload_conf`, `pg_rotate_logfile`, `pg_promote`, `pg_switch_wal`, `pg_create_restore_point`, `pg_log_backend_*`, and the SQL-running `query_to_xml*` and `cursor_to_xml`.
+- **`check` and `code rows` on PostgreSQL.** They wrote backticks and `?`; they now quote identifiers and number placeholders through the dialect. `Params` also leaves a `?` inside a `'…'` literal or a `"…"` identifier as text.
+- Checked: guard and `Params` tables, `go vet`, `go test -race` on `internal/db`, `internal/code`, `internal/check`. Not checked: a live PostgreSQL (none on this machine); the CI `postgres` job is the check for `check` and `code rows`.
+
+## 0.7.27 — 2026-12-09
+
+**The SQL guard also reads PostgreSQL.** `query` on `postgres://` is read under PostgreSQL's rules; MySQL and SQLite keep the pair of readings they had.
+
+- **Changed:** `CheckSQLFor(driver, sql)`: for `postgres` the text is read as PostgreSQL reads it (`$$…$$` and `$tag$…$tag$`, `E'…'` with backslash escapes, nested `/* */`, `#` as an operator, `U&"…"` refused). Elsewhere, and for `CheckSQL` (used by `code rows` and `code snap`), it is still MySQL and SQLite at once.
+- **Refused in every reading:** `WITH` ending in `MERGE`, `FOR NO KEY UPDATE` and `FOR KEY SHARE`, `EXPLAIN ANALYZE` (also on MySQL: it runs the statement), and the functions `pg_read_file`, `pg_read_binary_file`, `pg_ls_dir`, `lo_*`, `dblink*`, `set_config`, `nextval`, `setval`, `pg_advisory*`, `pg_try_advisory*`, `pg_terminate_backend`, `pg_cancel_backend`, `pg_sleep*`. `COPY` was already refused by the first-word list. The session also sets `standard_conforming_strings=on`.
+- **Changed:** `code snap` and `code rows` (leftovers) read the statement under the guard of the source's engine (`Source.Check`), and `check`, `snap` and `rows` open their transaction read-only on PostgreSQL too (`db.For(driver).ReadOnly()`). Before, a postgres source passed `SELECT $$ ' $$, pg_advisory_lock(1) -- '` through the blind guard.
+- **Checked:** `go vet`, `go test -race`, a table of attacks and of reads that must pass. **Not checked:** against a live PostgreSQL.
+
+## 0.7.26 — 2026-12-09
+
+**`query` (and what reuses `internal/db`: `check`, `code fields/rows/snap`) opens `postgres://` and `postgresql://` URLs.** MySQL and SQLite print and run exactly what they did.
+
+- **Changed:** `internal/db/dialect.go` holds what differs per engine (catalog queries for the column and table hints, `code fields`, identifier quoting, placeholders, read-only). The session sets `default_transaction_read_only=on` and `statement_timeout` 15 s, and each query runs in `BEGIN READ ONLY`. A tenant is a PostgreSQL schema: the server sets `search_path` to the quoted name (`"` doubled); the user's statement never does. New dependency: `github.com/jackc/pgx/v5` (stdlib driver).
+- **Changed:** failures with SQLSTATE 28P01/28000 (access refused), 42P01 (no table) and 42703 (no column) get the same «Next:» and hints as MySQL's. A malformed PostgreSQL URL says nothing of the URL, which carries the password.
+- **Checked:** `go vet`, `go test -race`, the password never shown for an unreachable or malformed URL. **Not checked:** anything against a live PostgreSQL (none here; the CI job `postgres` runs the tests with `WEBSCOPE_TEST_PG`). The guard still reads only MySQL and SQLite rules until 0.7.27, so do not point webscope at PostgreSQL with a user that can write before that version.
+
 ## 0.7.25 — 2026-12-09
 
 **`map_back` and `map` answer on any stack through a generic adapter, marked as an estimate.** Output for Laravel modules + Vue modules is unchanged (checked byte for byte on a real project).
