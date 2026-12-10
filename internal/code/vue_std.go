@@ -1,0 +1,134 @@
+package code
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/partprogramming09/webscope/internal/fsx"
+)
+
+// vueStd is the exact frontend adapter of a standard Vue project: vue-router routes outside src/modules, under the root or its src folder.
+type vueStd struct{}
+
+func (vueStd) Name() string { return "vue-std" }
+func (vueStd) Exact() bool  { return true }
+
+// Modules reads the routes of the router files or of any file that calls createRouter, each into the module of its first path segment (/orders/:id
+// is orders and / is home). Calls and composables/stores go to the module whose name they hold in their file path or URL, else to shared.
+func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
+	root := base
+	if d, err := filepath.EvalSymlinks(filepath.Join(base, "src")); err == nil && strings.HasPrefix(d, base+string(filepath.Separator)) {
+		root = d
+	}
+	files, _, err := fsx.WalkFiles(root, func(n string) bool {
+		return slices.Contains([]string{".js", ".ts", ".vue", ".jsx", ".tsx"}, filepath.Ext(n))
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(files)
+	texts := map[string]string{}
+	for _, f := range files {
+		if raw, err := os.ReadFile(f); err == nil {
+			texts[f] = string(raw)
+		}
+	}
+	mods := map[string]*frontModule{}
+	var names []string
+	ensure := func(name string) *frontModule {
+		if name == "" {
+			name = "shared"
+		}
+		m := mods[name]
+		if m == nil {
+			m = &frontModule{}
+			mods[name] = m
+			names = append(names, name)
+		}
+		return m
+	}
+	for _, f := range files {
+		text, ok := texts[f]
+		if !ok {
+			continue
+		}
+		rel, _ := filepath.Rel(root, f)
+		rel = filepath.ToSlash(rel)
+		if !routerFile(rel, text) {
+			continue
+		}
+		blocks := strings.Split(text, "{")
+		before := strings.Count(blocks[0], "\n")
+		for _, b := range blocks[1:] {
+			if p := routePath.FindStringSubmatchIndex(b); p != nil {
+				r := frontRoute{path: b[p[2]:p[3]], name: "-", view: "-", at: fmt.Sprintf("%s:%d", rel, before+1+strings.Count(b[:p[0]], "\n"))}
+				if n := routeName.FindStringSubmatch(b); n != nil {
+					r.name = n[1]
+				}
+				if v := routeView.FindStringSubmatch(b); v != nil {
+					r.view = v[1]
+				} else if v := genericRouteView.FindStringSubmatch(b); v != nil {
+					r.view = v[1]
+				}
+				m := ensure(routeModule(r.path))
+				m.routes = append(m.routes, r)
+			}
+			before += strings.Count(b, "\n")
+		}
+	}
+	read := scanCalls(texts)
+	for _, f := range files {
+		text, ok := texts[f]
+		if !ok {
+			continue
+		}
+		rel, _ := filepath.Rel(root, f)
+		rel = filepath.ToSlash(rel)
+		for _, h := range read(text) {
+			m := ensure(moduleOf(rel, h.url, names))
+			m.calls = append(m.calls, fmt.Sprintf("%s %s  %s:%d", h.verb, h.url, rel, lineAt(text, h.at)))
+		}
+		parts := strings.Split(rel, "/")
+		if slicesContains(parts, "composables") {
+			m := ensure(moduleOf(rel, "", names))
+			m.composables = append(m.composables, rel)
+		}
+		if slicesContains(parts, "stores") {
+			m := ensure(moduleOf(rel, "", names))
+			m.stores = append(m.stores, rel)
+		}
+	}
+	return mods, names, nil
+}
+
+// routerFile is a .js/.ts file under a router folder, or any file that calls createRouter.
+func routerFile(rel, text string) bool {
+	if strings.Contains(text, "createRouter") {
+		return true
+	}
+	js := strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".ts")
+	return js && slicesContains(strings.Split(rel, "/"), "router")
+}
+
+// routeModule is the first segment of a route path; the root route has no segment and is home.
+func routeModule(path string) string {
+	path = strings.Trim(path, "/")
+	if path == "" {
+		return "home"
+	}
+	return strings.SplitN(path, "/", 2)[0]
+}
+
+// moduleOf names the module whose name appears in the file path or in the URL; with none it is shared.
+func moduleOf(rel, url string, names []string) string {
+	lowRel, lowURL := strings.ToLower(rel), strings.ToLower(url)
+	for _, n := range names {
+		if n != "shared" && (strings.Contains(lowRel, strings.ToLower(n)) || strings.Contains(lowURL, strings.ToLower(n))) {
+			return n
+		}
+	}
+	return "shared"
+}

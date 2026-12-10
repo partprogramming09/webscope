@@ -10,6 +10,7 @@ func TestDetectStack(t *testing.T) {
 		{"laravel-modules", "laravel-modules", "laravel-modules"},
 		{"laravel-std", "laravel-std", "laravel-std"},
 		{"vue-modules", "vue-modules", "vue-modules"},
+		{"vue-std", "vue-std", "vue-std"},
 		{"express", "generic", "express"},
 		{"nest", "generic", "nest"},
 		{"react", "generic", "react"},
@@ -40,6 +41,7 @@ func TestDetectStackFromEnv(t *testing.T) {
 		{"generic/generic", "generic", "generic", ""},
 		{"laravel-modules/generic", "laravel-modules", "generic", ""},
 		{"laravel-std/generic", "laravel-std", "generic", ""},
+		{"generic/vue-std", "generic", "vue-std", ""},
 		{"bogus", "laravel-modules", "vue-modules", "bogus"},
 	}
 	for _, c := range cases {

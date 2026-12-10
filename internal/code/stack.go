@@ -62,8 +62,8 @@ func npmDeps(root string) map[string]bool {
 	return deps
 }
 
-// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std and vue-modules have an exact adapter: the other
-// stacks it knows by name answer through the generic one. A folder with no marker gives the zero Found.
+// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std, vue-modules and vue-std have an exact adapter: the
+// other stacks it knows by name answer through the generic one. A folder with no marker gives the zero Found.
 func Detect(root string) Found {
 	has := func(p string) bool { _, err := os.Stat(filepath.Join(root, p)); return err == nil }
 	deps := npmDeps(root)
@@ -81,7 +81,7 @@ func Detect(root string) Found {
 		}
 	}
 	if deps["vue"] {
-		return Found{"generic", "vue", "package.json vue (no src/modules)"}
+		return Found{"vue-std", "vue-std", "package.json vue (no src/modules)"}
 	}
 	if raw, err := os.ReadFile(filepath.Join(root, "pyproject.toml")); err == nil {
 		for _, p := range pyMarkers {
@@ -110,7 +110,7 @@ func forced(env string) (back, front, bad string) {
 	if b == "laravel-modules" || b == "laravel-std" || b == "generic" {
 		back = b
 	}
-	if f == "vue-modules" || f == "generic" {
+	if f == "vue-modules" || f == "vue-std" || f == "generic" {
 		front = f
 	}
 	if back == "" || front == "" {
@@ -120,7 +120,8 @@ func forced(env string) (back, front, bad string) {
 }
 
 // resolve picks the adapter name of one side. With no marker it keeps the native one, as before the stack existed: a project laid out like the
-// ones the exact adapters read, but without artisan or package.json, still works. exact names the other adapters this side accepts (laravel-std).
+// ones the exact adapters read, but without artisan or package.json, still works. exact names the other adapters this side accepts (laravel-std,
+// vue-std).
 func resolve(root, force, native string, exact ...string) (adapter, by string) {
 	switch f := Detect(root); {
 	case force != "":
@@ -142,7 +143,7 @@ func (c *Tool) stack() Stack {
 	s := Stack{}
 	var b, f string
 	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std")
-	f, s.FrontBy = resolve(c.Front, ff, "vue-modules")
+	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std")
 	s.Back, s.Front = Backend(laravelModules{}), Frontend(vueModules{})
 	switch b {
 	case "generic":
@@ -150,11 +151,14 @@ func (c *Tool) stack() Stack {
 	case "laravel-std":
 		s.Back = laravelStd{}
 	}
-	if f == "generic" {
+	switch f {
+	case "generic":
 		s.Front = genericFront{}
+	case "vue-std":
+		s.Front = vueStd{}
 	}
 	if bad != "" {
-		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|generic>/<vue-modules|generic>: sides it does not name were detected"
+		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|generic>/<vue-modules|vue-std|generic>: sides it does not name were detected"
 	}
 	return s
 }

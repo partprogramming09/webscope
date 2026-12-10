@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.31 — 2026-12-09
+
+**`code map`, `map_back`, `flows` and `cases` read a standard Vue project without `src/modules`.** A Vue project with `vue-router` now has an exact adapter, `vue-std`, instead of the generic estimate.
+
+- **New frontend `vue-std`.** It reads `{ path, name, component }` blocks of `router/*.js|ts` or of any file that calls `createRouter`; a module is the first segment of the route (`/orders/:id` → `orders`, `/` → `home`). A call goes to the module named in its file path or URL, else to `shared`; composables and stores likewise. Extensions `.js .ts .vue .jsx .tsx`. It reads from `src` when it exists, else from the root.
+- **Detection.** `package.json` with `vue` and without `src/modules` gives `vue-std`; `vue-modules` keeps priority, and Nuxt, Next and React keep `generic`. `WEBSCOPE_STACK=vue-std` forces it.
+- **Shared HTTP call reading** (`front_calls.go`). `axios.create`, `ky.create` and `ky.extend` instances are read, and a literal `baseURL` or `prefixUrl` goes in front of the URL (`x.get('/orders')` → `GET /api/v1/orders`); a variable or env base leaves the URL as written. `ky.get/post/put/patch/delete` is read too. `generic` uses the same reader and prints what it did.
+- Checked: route and module extraction of the fixture, calls with baseURL and ky, `shared`, `map {module: "orders"}`, `TestDetectStack`, `go vet`, `go test -race`. Not checked: the walkthrough of `flows`/`cases` on `vue-std` lists no per-view actions, because it looks under `<root>/<module>` and the views live in `src/views`.
+
 ## 0.7.30 — 2026-12-09
 
 **`code map_back` and `code contract` read a standard Laravel project.** A backend with `artisan` and `routes/api.php` or `routes/web.php` and no `app/Modules` now has an exact adapter instead of the generic estimate.
