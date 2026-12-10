@@ -2,6 +2,17 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.32 — 2026-12-09
+
+**`code map`, `map_back`, `flows` and `cases` read a React, a Next and a Nuxt project.** Projects with `react-router`, `next` or `nuxt` now have an exact adapter instead of the generic estimate, and the three share the file reading that `vue-std` already had.
+
+- **New frontend `react`.** It reads `<Route path="/orders" element={<OrdersPage />} />` tags in any file and `{ path, element: <X /> | Component: X }` objects in the files that call `createBrowserRouter`, `createHashRouter` or `useRoutes`; the view is the component. A child relative path (`:id`) is kept as written.
+- **New frontend `next`.** A route is a file: `app/**/page.{js,jsx,ts,tsx}` (the folder is the route, `(group)` folders do not count, `[id]` → `{id}`, `[...slug]` → `{slug}`) and `pages/**` (`index` → `/`; `_app`, `_document`, `_error` and `pages/api/**` are not screens), at the root or under `src`. The view is the relative file.
+- **New frontend `nuxt`.** `pages/**/*.vue` and `app/pages/**/*.vue` (Nuxt 4), read like `pages/` of Next.
+- **Shared skeleton** (`stdModules` in `vue_std.go`). The `.js .ts .vue .jsx .tsx` files under `src` or the root, the routes in the module of the route's first segment, and the calls, composables and stores in the module of their file or URL. `vue-std` uses it and prints exactly what it did. `routeModule` skips a leading parameter segment and `(group)` folders, so `/{id}` is `home`.
+- **Detection.** `next` is checked before `react` and `nuxt` before Vue, because a project has the dependencies of both; each gives `Found{"react"|"next"|"nuxt", label, "package.json <dep>"}`. Angular, Express, Koa and Nest keep `generic`. `WEBSCOPE_STACK=react`, `next` or `nuxt` forces it.
+- Checked: `TestAdapter` for the three fixtures (paths and views, `(shop)` removed, `[id]` → `{id}`, `pages/api` out, a call in its module), `routeModule`, `TestDetectStack`, `go vet`, `go test -race` on `internal/code` and the whole suite. Not checked: no real React, Next or Nuxt project on disk.
+
 ## 0.7.31 — 2026-12-09
 
 **`code map`, `map_back`, `flows` and `cases` read a standard Vue project without `src/modules`.** A Vue project with `vue-router` now has an exact adapter, `vue-std`, instead of the generic estimate.

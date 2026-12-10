@@ -1,6 +1,7 @@
 package code
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,9 +45,60 @@ func TestFrontCalls(t *testing.T) {
 	}
 }
 
+func TestAdapter(t *testing.T) {
+	cases := []struct {
+		name, dir, module, call string
+		want                    []string
+	}{
+		{"react", "react", "orders", "GET /api/orders", []string{
+			"orders /orders -> OrdersPage",
+			"orders /orders/:id -> OrderPage",
+			"clients /clients -> ClientsPage",
+		}},
+		{"next", "next", "orders", "GET /api/orders", []string{
+			"orders /orders -> app/orders/page.tsx",
+			"orders /orders/{id} -> app/orders/[id]/page.tsx",
+			"cart /cart -> app/(shop)/cart/page.tsx",
+			"about /about -> pages/about.tsx",
+		}},
+		{"nuxt", "nuxt", "orders", "GET /api/orders", []string{
+			"home / -> pages/index.vue",
+			"orders /orders/{id} -> pages/orders/[id].vue",
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := filepath.Join("testdata", "stacks", c.dir)
+			mods, names, err := (&Tool{Front: root}).stack().Front.Modules(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, n := range names {
+				for _, r := range mods[n].routes {
+					got = append(got, n+" "+r.path+" -> "+r.view)
+					if strings.HasPrefix(r.view, "pages/api/") || strings.Contains(r.path, "(") {
+						t.Errorf("not a screen: %s %s", r.path, r.view)
+					}
+				}
+			}
+			want := slices.Clone(c.want)
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("routes %v, want %v", got, want)
+			}
+			if heads := callHeads(mods[c.module]); !slices.Contains(heads, c.call) {
+				t.Errorf("%s: lacks call %q in %v", c.module, c.call, heads)
+			}
+		})
+	}
+}
+
 func TestAdapterVueStdRoutes(t *testing.T) {
 	for _, c := range []struct{ path, module string }{
 		{"/orders", "orders"}, {"/orders/:id", "orders"}, {"/clients", "clients"}, {"/", "home"},
+		{"/{id}", "home"}, {"/(shop)/cart", "cart"}, {"/{id}/orders", "orders"},
 	} {
 		if got := routeModule(c.path); got != c.module {
 			t.Errorf("%s: module %q, want %q", c.path, got, c.module)

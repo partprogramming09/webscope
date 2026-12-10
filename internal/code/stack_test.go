@@ -13,10 +13,10 @@ func TestDetectStack(t *testing.T) {
 		{"vue-std", "vue-std", "vue-std"},
 		{"express", "generic", "express"},
 		{"nest", "generic", "nest"},
-		{"react", "generic", "react"},
-		{"next", "generic", "next"},
+		{"react", "react", "react"},
+		{"next", "next", "next"},
 		{"angular", "generic", "angular"},
-		{"nuxt", "generic", "nuxt"},
+		{"nuxt", "nuxt", "nuxt"},
 		{"django", "generic", "django"},
 		{"fastapi", "generic", "fastapi"},
 		{"flask", "generic", "flask"},
@@ -42,6 +42,9 @@ func TestDetectStackFromEnv(t *testing.T) {
 		{"laravel-modules/generic", "laravel-modules", "generic", ""},
 		{"laravel-std/generic", "laravel-std", "generic", ""},
 		{"generic/vue-std", "generic", "vue-std", ""},
+		{"generic/react", "generic", "react", ""},
+		{"generic/next", "generic", "next", ""},
+		{"generic/nuxt", "generic", "nuxt", ""},
 		{"bogus", "laravel-modules", "vue-modules", "bogus"},
 	}
 	for _, c := range cases {

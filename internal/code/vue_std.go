@@ -19,6 +19,12 @@ func (vueStd) Exact() bool  { return true }
 // Modules reads the routes of the router files or of any file that calls createRouter, each into the module of its first path segment (/orders/:id
 // is orders and / is home). Calls and composables/stores go to the module whose name they hold in their file path or URL, else to shared.
 func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
+	return stdModules(base, vueRoutes)
+}
+
+// stdModules is the skeleton shared by the exact frontend adapters: the .js .ts .vue .jsx and .tsx files under src (or the root), the routes
+// routesOf reads from each file in the module of the route's first segment, and the calls, composables and stores in the module of their file or URL.
+func stdModules(base string, routesOf func(rel, text string) []frontRoute) (map[string]*frontModule, []string, error) {
 	root := base
 	if d, err := filepath.EvalSymlinks(filepath.Join(base, "src")); err == nil && strings.HasPrefix(d, base+string(filepath.Separator)) {
 		root = d
@@ -50,33 +56,19 @@ func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
 		}
 		return m
 	}
+	relOf := func(f string) string {
+		rel, _ := filepath.Rel(base, f)
+		return filepath.ToSlash(rel)
+	}
 	for _, f := range files {
 		text, ok := texts[f]
 		if !ok {
 			continue
 		}
-		rel, _ := filepath.Rel(base, f)
-		rel = filepath.ToSlash(rel)
-		if !routerFile(rel, text) {
-			continue
-		}
-		blocks := strings.Split(text, "{")
-		before := strings.Count(blocks[0], "\n")
-		for _, b := range blocks[1:] {
-			if p := routePath.FindStringSubmatchIndex(b); p != nil {
-				r := frontRoute{path: b[p[2]:p[3]], name: "-", view: "-", at: fmt.Sprintf("%s:%d", rel, before+1+strings.Count(b[:p[0]], "\n"))}
-				if n := routeName.FindStringSubmatch(b); n != nil {
-					r.name = n[1]
-				}
-				if v := routeView.FindStringSubmatch(b); v != nil {
-					r.view = v[1]
-				} else if v := genericRouteView.FindStringSubmatch(b); v != nil {
-					r.view = v[1]
-				}
-				m := ensure(routeModule(r.path))
-				m.routes = append(m.routes, r)
-			}
-			before += strings.Count(b, "\n")
+		rel := relOf(f)
+		for _, r := range routesOf(rel, text) {
+			m := ensure(routeModule(r.path))
+			m.routes = append(m.routes, r)
 		}
 	}
 	read := scanCalls(texts)
@@ -85,8 +77,7 @@ func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
 		if !ok {
 			continue
 		}
-		rel, _ := filepath.Rel(base, f)
-		rel = filepath.ToSlash(rel)
+		rel := relOf(f)
 		for _, h := range read(text) {
 			m := ensure(moduleOf(rel, h.url, names))
 			m.calls = append(m.calls, fmt.Sprintf("%s %s  %s:%d", h.verb, h.url, rel, lineAt(text, h.at)))
@@ -104,6 +95,32 @@ func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
 	return mods, names, nil
 }
 
+// vueRoutes reads the { path, name, component } blocks of a vue-router file.
+func vueRoutes(rel, text string) []frontRoute {
+	if !routerFile(rel, text) {
+		return nil
+	}
+	var out []frontRoute
+	blocks := strings.Split(text, "{")
+	before := strings.Count(blocks[0], "\n")
+	for _, b := range blocks[1:] {
+		if p := routePath.FindStringSubmatchIndex(b); p != nil {
+			r := frontRoute{path: b[p[2]:p[3]], name: "-", view: "-", at: fmt.Sprintf("%s:%d", rel, before+1+strings.Count(b[:p[0]], "\n"))}
+			if n := routeName.FindStringSubmatch(b); n != nil {
+				r.name = n[1]
+			}
+			if v := routeView.FindStringSubmatch(b); v != nil {
+				r.view = v[1]
+			} else if v := genericRouteView.FindStringSubmatch(b); v != nil {
+				r.view = v[1]
+			}
+			out = append(out, r)
+		}
+		before += strings.Count(b, "\n")
+	}
+	return out
+}
+
 // routerFile is a .js/.ts file under a router folder, or any file that calls createRouter.
 func routerFile(rel, text string) bool {
 	if strings.Contains(text, "createRouter") {
@@ -113,13 +130,19 @@ func routerFile(rel, text string) bool {
 	return js && slicesContains(strings.Split(rel, "/"), "router")
 }
 
-// routeModule is the first segment of a route path; the root route has no segment and is home.
+// routeModule is the first segment of a route path; a leading parameter names no module, so it is skipped, as are (group) folders, and the root
+// route is home.
 func routeModule(path string) string {
-	path = strings.Trim(path, "/")
-	if path == "" {
-		return "home"
+	for _, s := range strings.Split(strings.Trim(path, "/"), "/") {
+		if s == "" || (strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")")) {
+			continue
+		}
+		if s[0] == '{' || s[0] == ':' || s[0] == '[' {
+			continue
+		}
+		return s
 	}
-	return strings.SplitN(path, "/", 2)[0]
+	return "home"
 }
 
 // moduleOf names the module whose name appears in the file path or in the URL; with none, the folder after a modules folder of the path (an app
