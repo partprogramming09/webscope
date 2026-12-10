@@ -32,7 +32,7 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	routes := fileRoutes(files, fsx.Lines{})
+	routes := c.stack().Back.Routes(files, fsx.Lines{})
 	route, ok := pickRoute(routes, method, path)
 	if !ok {
 		return "", fmt.Errorf("no route %s %s in the Routes/*.php of the backend; map_back {query: %q} lists the routes near it", method, echo(path), path)

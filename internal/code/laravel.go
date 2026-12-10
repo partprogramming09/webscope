@@ -31,7 +31,7 @@ func (laravelModules) Name() string   { return "laravel-modules" }
 func (laravelModules) Exact() bool    { return true }
 func (laravelModules) Exts() []string { return []string{".php"} }
 func (laravelModules) Routes(files []string, all fsx.Lines) []backRoute {
-	return fileRoutes(files, all)
+	return fileRoutes(files, all, moduleRouteFile, false)
 }
 
 // backRoute is a route of the backend; action is "Class@method".
@@ -99,13 +99,19 @@ func backendModule(action string) string {
 	return ""
 }
 
-// fileRoutes deduces the routes from the files app/Modules/**/Routes/*.php; nothing is executed.
-// shortcut: apiResource parameters as `{}`, groups only with Route::prefix, `api/` assumed; improve if there are routes outside that pattern.
-func fileRoutes(files []string, all fsx.Lines) []backRoute {
+// moduleRouteFile selects the Routes/*.php files under app/Modules of a laravel-modules project.
+func moduleRouteFile(f string) bool {
+	return filepath.Base(filepath.Dir(f)) == "Routes" && strings.Contains(filepath.ToSlash(f), "/app/Modules/")
+}
+
+// fileRoutes deduces the routes of the files pick selects; nothing is executed.
+// shortcut: parameters as `{}`, `api/` assumed. std adds the forms of a standard Laravel project: Route::group(['prefix' => …]),
+// Route::controller(X::class)->group(...) and Route::resource (with create and edit).
+func fileRoutes(files []string, all fsx.Lines, pick func(string) bool, std bool) []backRoute {
 	var routes []backRoute
 	slices.Sort(files)
 	for _, f := range files {
-		if filepath.Base(filepath.Dir(f)) != "Routes" || !strings.Contains(filepath.ToSlash(f), "/app/Modules/") {
+		if !pick(f) {
 			continue
 		}
 		raw, err := os.ReadFile(f)
@@ -118,11 +124,12 @@ func fileRoutes(files []string, all fsx.Lines) []backRoute {
 			uses[m[1][strings.LastIndex(m[1], `\`)+1:]] = m[1]
 		}
 		type span struct {
-			a, b   int
-			prefix string
+			a, b       int
+			prefix     string
+			controller string
 		}
 		var spans []span
-		for _, m := range routePrefix.FindAllStringSubmatchIndex(text, -1) {
+		addSpan := func(m []int, prefix, controller string) {
 			level, j := 1, m[1]
 			for j < len(text) && level > 0 {
 				switch text[j] {
@@ -133,48 +140,116 @@ func fileRoutes(files []string, all fsx.Lines) []backRoute {
 				}
 				j++
 			}
-			spans = append(spans, span{m[0], j, strings.Trim(text[m[2]:m[3]], "/")})
+			spans = append(spans, span{m[0], j, strings.Trim(prefix, "/"), controller})
+		}
+		for _, m := range routePrefix.FindAllStringSubmatchIndex(text, -1) {
+			addSpan(m, text[m[2]:m[3]], "")
+		}
+		if std {
+			for _, m := range prefixGroup.FindAllStringSubmatchIndex(text, -1) {
+				prefix := ""
+				if p := prefixKey.FindStringSubmatch(text[m[2]:m[3]]); p != nil {
+					prefix = p[1]
+				}
+				addSpan(m, prefix, "")
+			}
+			for _, m := range controllerGroup.FindAllStringSubmatchIndex(text, -1) {
+				addSpan(m, "", text[m[2]:m[3]])
+			}
+		}
+		slices.SortStableFunc(spans, func(a, b span) int { return a.a - b.a })
+		full := func(cls string) string {
+			if f, ok := uses[cls[strings.LastIndex(cls, `\`)+1:]]; ok {
+				return f
+			}
+			return cls
+		}
+		context := func(pos int) (parts []string, controller string) {
+			for _, s := range spans {
+				if s.a < pos && pos < s.b {
+					if s.prefix != "" || !std {
+						parts = append(parts, s.prefix)
+					}
+					if s.controller != "" {
+						controller = full(s.controller)
+					}
+				}
+			}
+			return
+		}
+		type foundRoute struct {
+			at int
+			r  backRoute
+		}
+		var found []foundRoute
+		add := func(at int, rs ...backRoute) {
+			for _, r := range rs {
+				found = append(found, foundRoute{at, r})
+			}
 		}
 		for _, m := range routeCall.FindAllStringSubmatchIndex(text, -1) {
-			kind, uri, cls, method := text[m[2]:m[3]], strings.Trim(text[m[4]:m[5]], "/"), text[m[6]:m[7]], ""
+			kind, uri, cls, method := text[m[2]:m[3]], strings.Trim(text[m[4]:m[5]], "/"), full(text[m[6]:m[7]]), ""
 			if m[8] >= 0 {
 				method = text[m[8]:m[9]]
 			}
-			if full, ok := uses[cls[strings.LastIndex(cls, `\`)+1:]]; ok {
-				cls = full
-			}
-			var parts []string
-			for _, s := range spans {
-				if s.a < m[0] && m[0] < s.b {
-					parts = append(parts, s.prefix)
-				}
-			}
+			parts, _ := context(m[0])
 			if uri != "" {
 				parts = append(parts, uri)
 			}
-			full := strings.Join(parts, "/")
+			fullURI := strings.Join(parts, "/")
 			if kind == "apiResource" {
-				limit := limitRe.FindStringSubmatch(text[m[0]:m[1]])
-				names := map[string]bool{}
-				if limit != nil {
-					for _, n := range regexp.MustCompile(`'(\w+)'`).FindAllStringSubmatch(limit[2], -1) {
-						names[n[1]] = true
-					}
-				}
-				for _, r := range resource {
-					if limit == nil || names[r.name] == (limit[1] == "only") {
-						routes = append(routes, backRoute{r.verb, normalize(full + r.suffix), cls + "@" + r.name})
-					}
-				}
+				add(m[0], limited(text[m[0]:m[1]], cls, fullURI, resource)...)
 				continue
 			}
 			if method == "" {
 				method = "__invoke"
 			}
-			routes = append(routes, backRoute{strings.ToUpper(kind), normalize(full), cls + "@" + method})
+			add(m[0], backRoute{strings.ToUpper(kind), normalize(fullURI), cls + "@" + method})
+		}
+		if std {
+			for _, m := range resourceCall.FindAllStringSubmatchIndex(text, -1) {
+				cls := full(text[m[4]:m[5]])
+				parts, _ := context(m[0])
+				if uri := strings.Trim(text[m[2]:m[3]], "/"); uri != "" {
+					parts = append(parts, uri)
+				}
+				add(m[0], limited(text[m[0]:m[1]], cls, strings.Join(parts, "/"), stdResource)...)
+			}
+			for _, m := range methodCall.FindAllStringSubmatchIndex(text, -1) {
+				parts, controller := context(m[0])
+				if controller == "" {
+					continue
+				}
+				if uri := strings.Trim(text[m[4]:m[5]], "/"); uri != "" {
+					parts = append(parts, uri)
+				}
+				add(m[0], backRoute{strings.ToUpper(text[m[2]:m[3]]), normalize(strings.Join(parts, "/")), controller + "@" + text[m[6]:m[7]]})
+			}
+		}
+		slices.SortStableFunc(found, func(a, b foundRoute) int { return a.at - b.at })
+		for _, r := range found {
+			routes = append(routes, r.r)
 		}
 	}
 	return routes
+}
+
+// limited expands a resource declaration into the routes its only/except keeps.
+func limited(statement, cls, uri string, table []struct{ name, verb, suffix string }) []backRoute {
+	limit := limitRe.FindStringSubmatch(statement)
+	names := map[string]bool{}
+	if limit != nil {
+		for _, n := range regexp.MustCompile(`'(\w+)'`).FindAllStringSubmatch(limit[2], -1) {
+			names[n[1]] = true
+		}
+	}
+	var out []backRoute
+	for _, r := range table {
+		if limit == nil || names[r.name] == (limit[1] == "only") {
+			out = append(out, backRoute{r.verb, normalize(uri + r.suffix), cls + "@" + r.name})
+		}
+	}
+	return out
 }
 
 // fileOf is the PHP file of the class `App\…\Name`, or "" if it does not exist, is not a plain file, is too big, is a .env, is under a folder

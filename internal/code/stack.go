@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/partprogramming09/webscope/internal/fsx"
@@ -61,14 +62,16 @@ func npmDeps(root string) map[string]bool {
 	return deps
 }
 
-// Detect names the stack of a folder by its marker files. Only laravel-modules and vue-modules have an exact adapter: the other stacks it knows
-// by name answer through the generic one. A folder with no marker gives the zero Found.
+// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std and vue-modules have an exact adapter: the other
+// stacks it knows by name answer through the generic one. A folder with no marker gives the zero Found.
 func Detect(root string) Found {
 	has := func(p string) bool { _, err := os.Stat(filepath.Join(root, p)); return err == nil }
 	deps := npmDeps(root)
 	switch {
 	case has("artisan") && has("app/Modules"):
 		return Found{"laravel-modules", "laravel-modules", "artisan+app/Modules"}
+	case has("artisan") && !has("app/Modules") && (has("routes/api.php") || has("routes/web.php")):
+		return Found{"laravel-std", "laravel-std", "artisan+routes"}
 	case deps["vue"] && has("src/modules"):
 		return Found{"vue-modules", "vue-modules", "package.json vue+src/modules"}
 	}
@@ -104,7 +107,7 @@ func forced(env string) (back, front, bad string) {
 		return
 	}
 	b, f, _ := strings.Cut(env, "/")
-	if b == "laravel-modules" || b == "generic" {
+	if b == "laravel-modules" || b == "laravel-std" || b == "generic" {
 		back = b
 	}
 	if f == "vue-modules" || f == "generic" {
@@ -117,8 +120,8 @@ func forced(env string) (back, front, bad string) {
 }
 
 // resolve picks the adapter name of one side. With no marker it keeps the native one, as before the stack existed: a project laid out like the
-// ones the exact adapters read, but without artisan or package.json, still works.
-func resolve(root, force, native string) (adapter, by string) {
+// ones the exact adapters read, but without artisan or package.json, still works. exact names the other adapters this side accepts (laravel-std).
+func resolve(root, force, native string, exact ...string) (adapter, by string) {
 	switch f := Detect(root); {
 	case force != "":
 		return force, "WEBSCOPE_STACK"
@@ -128,6 +131,8 @@ func resolve(root, force, native string) (adapter, by string) {
 		return native, f.By
 	case f.Adapter == "generic":
 		return "generic", f.By + " (" + f.Label + ", no exact adapter: generic)"
+	case slices.Contains(exact, f.Adapter):
+		return f.Adapter, f.By
 	}
 	return native, "default: no marker"
 }
@@ -136,17 +141,20 @@ func (c *Tool) stack() Stack {
 	fb, ff, bad := forced(os.Getenv("WEBSCOPE_STACK"))
 	s := Stack{}
 	var b, f string
-	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules")
+	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std")
 	f, s.FrontBy = resolve(c.Front, ff, "vue-modules")
 	s.Back, s.Front = Backend(laravelModules{}), Frontend(vueModules{})
-	if b == "generic" {
+	switch b {
+	case "generic":
 		s.Back = genericBack{}
+	case "laravel-std":
+		s.Back = laravelStd{}
 	}
 	if f == "generic" {
 		s.Front = genericFront{}
 	}
 	if bad != "" {
-		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|generic>/<vue-modules|generic>: sides it does not name were detected"
+		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|generic>/<vue-modules|generic>: sides it does not name were detected"
 	}
 	return s
 }

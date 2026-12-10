@@ -8,6 +8,7 @@ import (
 func TestDetectStack(t *testing.T) {
 	cases := []struct{ dir, adapter, label string }{
 		{"laravel-modules", "laravel-modules", "laravel-modules"},
+		{"laravel-std", "laravel-std", "laravel-std"},
 		{"vue-modules", "vue-modules", "vue-modules"},
 		{"express", "generic", "express"},
 		{"nest", "generic", "nest"},
@@ -38,6 +39,7 @@ func TestDetectStackFromEnv(t *testing.T) {
 		{"", "laravel-modules", "vue-modules", ""},
 		{"generic/generic", "generic", "generic", ""},
 		{"laravel-modules/generic", "laravel-modules", "generic", ""},
+		{"laravel-std/generic", "laravel-std", "generic", ""},
 		{"bogus", "laravel-modules", "vue-modules", "bogus"},
 	}
 	for _, c := range cases {

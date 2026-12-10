@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.30 — 2026-12-09
+
+**`code map_back` and `code contract` read a standard Laravel project.** A backend with `artisan` and `routes/api.php` or `routes/web.php` and no `app/Modules` now has an exact adapter instead of the generic estimate.
+
+- **New backend `laravel-std`.** It reads `routes/api.php` (with `api/` assumed, as before) and `routes/web.php`: `Route::get/post/put/patch/delete`, `apiResource` and `resource` with `only`/`except` (`resource` also has `create` and `edit`), `Route::prefix('x')->group(...)`, `Route::group(['prefix' => 'x'], ...)` and `Route::controller(X::class)->group(...)`. Controllers are resolved with the `use` lines of the route file.
+- **Detection.** `artisan` plus a route file and without `app/Modules` gives `laravel-std`; `laravel-modules` keeps priority, and a folder with only `composer.json` still gives `generic`. `WEBSCOPE_STACK=laravel-std` forces it.
+- **Changed:** `contract` asks the resolved stack for its routes, so it reads `laravel-std` too. `laravel-modules` and `vue-modules` print exactly what they did.
+- Checked: route extraction of every form above, `map_back {query: "orders"}` to `OrderController@store`, `contract {endpoint: "POST /api/orders"}` with `StoreOrderRequest`, stack detection, `go vet`, `go test -race`. Not checked: a real Laravel project without `app/Modules`; the fixture is the only sample.
+
 ## 0.7.29 — 2026-12-09
 
 - **Regression fixed.** 0.7.28 refused any quoted name that began with a refused family, so `SELECT `lo_id` FROM orders`, `SELECT "lo_id" FROM orders` and ``WHERE msg = "pg_sleep"`` (a literal in MySQL), which main accepts, failed. A quoted name now counts as a family only when a `(` follows it (a call, comments between them included), as unquoted code already did; the exact list still holds between quotes.
