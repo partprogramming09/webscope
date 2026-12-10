@@ -101,14 +101,10 @@ func (genericFront) Exact() bool  { return false }
 var (
 	genericRoutePath = regexp.MustCompile(`\bpath\s*[:=]\s*['"]([^'"]+)['"]`)
 	genericRouteView = regexp.MustCompile(`(?:element\s*=\s*\{\s*<|component\s*[:=]\s*\{?\s*)(\w+)`)
-	genericFetch     = regexp.MustCompile("\\b(?:\\$fetch|useFetch|fetch)\\(\\s*(?:`([^`]+)`|'([^']+)'|\"([^\"]+)\")")
-	fetchMethod      = regexp.MustCompile(`method\s*:\s*['"](\w+)['"]`)
-	axiosInstance    = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(`)
-	urlHead          = regexp.MustCompile(`^(?:\$\{[^}]*\}|https?://[^/]+)`)
 )
 
 // Modules groups the files under base the way the Vue adapter does (its first two folders). Screens come from files named like routes or from
-// <Route>; calls are fetch, axios, http and the instances made with axios.create.
+// <Route>; calls come from scanCalls.
 func (genericFront) Modules(base string) (map[string]*frontModule, []string, error) {
 	files, _, err := fsx.WalkFiles(base, func(n string) bool {
 		return slices.Contains([]string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte"}, filepath.Ext(n))
@@ -118,16 +114,12 @@ func (genericFront) Modules(base string) (map[string]*frontModule, []string, err
 	}
 	slices.Sort(files)
 	texts := map[string]string{}
-	clients := []string{"axios", "http", "httpClient", "api"}
 	for _, f := range files {
 		if raw, err := os.ReadFile(f); err == nil {
 			texts[f] = string(raw)
-			for _, m := range axiosInstance.FindAllStringSubmatch(texts[f], -1) {
-				clients = append(clients, regexp.QuoteMeta(m[1]))
-			}
 		}
 	}
-	verbCall := regexp.MustCompile("\\b(?:" + strings.Join(clients, "|") + ")\\.(get|post|put|patch|delete)(?:<[^>]*>)?\\(\\s*(?:`([^`]+)`|'([^']+)'|\"([^\"]+)\")")
+	read := scanCalls(texts)
 	mods := map[string]*frontModule{}
 	var names []string
 	for _, f := range files {
@@ -157,27 +149,8 @@ func (genericFront) Modules(base string) (map[string]*frontModule, []string, err
 				m.routes = append(m.routes, r)
 			}
 		}
-		add := func(verb, url string, at int) {
-			url = urlHead.ReplaceAllString(url, "")
-			m.calls = append(m.calls, fmt.Sprintf("%s %s  %s:%d", verb, url, rel, lineAt(text, at)))
-		}
-		for _, h := range verbCall.FindAllStringSubmatchIndex(text, -1) {
-			for g := 4; g <= 8; g += 2 {
-				if h[g] >= 0 {
-					add(strings.ToUpper(text[h[2]:h[3]]), text[h[g]:h[g+1]], h[0])
-				}
-			}
-		}
-		for _, h := range genericFetch.FindAllStringSubmatchIndex(text, -1) {
-			verb := "GET"
-			if v := fetchMethod.FindStringSubmatch(text[h[1]:min(len(text), h[1]+200)]); v != nil {
-				verb = strings.ToUpper(v[1])
-			}
-			for g := 2; g <= 6; g += 2 {
-				if h[g] >= 0 {
-					add(verb, text[h[g]:h[g+1]], h[0])
-				}
-			}
+		for _, h := range read(text) {
+			m.calls = append(m.calls, fmt.Sprintf("%s %s  %s:%d", h.verb, h.url, rel, lineAt(text, h.at)))
 		}
 	}
 	return mods, names, nil

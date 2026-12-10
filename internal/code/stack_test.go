@@ -1,6 +1,7 @@
 package code
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -8,13 +9,15 @@ import (
 func TestDetectStack(t *testing.T) {
 	cases := []struct{ dir, adapter, label string }{
 		{"laravel-modules", "laravel-modules", "laravel-modules"},
+		{"laravel-std", "laravel-std", "laravel-std"},
 		{"vue-modules", "vue-modules", "vue-modules"},
+		{"vue-std", "vue-std", "vue-std"},
 		{"express", "generic", "express"},
 		{"nest", "generic", "nest"},
-		{"react", "generic", "react"},
-		{"next", "generic", "next"},
+		{"react", "react", "react"},
+		{"next", "next", "next"},
 		{"angular", "generic", "angular"},
-		{"nuxt", "generic", "nuxt"},
+		{"nuxt", "nuxt", "nuxt"},
 		{"django", "generic", "django"},
 		{"fastapi", "generic", "fastapi"},
 		{"flask", "generic", "flask"},
@@ -38,6 +41,11 @@ func TestDetectStackFromEnv(t *testing.T) {
 		{"", "laravel-modules", "vue-modules", ""},
 		{"generic/generic", "generic", "generic", ""},
 		{"laravel-modules/generic", "laravel-modules", "generic", ""},
+		{"laravel-std/generic", "laravel-std", "generic", ""},
+		{"generic/vue-std", "generic", "vue-std", ""},
+		{"generic/react", "generic", "react", ""},
+		{"generic/next", "generic", "next", ""},
+		{"generic/nuxt", "generic", "nuxt", ""},
 		{"bogus", "laravel-modules", "vue-modules", "bogus"},
 	}
 	for _, c := range cases {
@@ -50,5 +58,24 @@ func TestDetectStackFromEnv(t *testing.T) {
 	t.Setenv("WEBSCOPE_STACK", "")
 	if s := (&Tool{Backend: filepath.Join(root, "express")}).stack(); s.Back.Name() != "generic" {
 		t.Errorf("express backend answers through %s", s.Back.Name())
+	}
+}
+
+func TestResolveOtherSideAdapterIsGeneric(t *testing.T) {
+	cases := []struct {
+		deps, native string
+		exact        []string
+	}{
+		{`{"dependencies":{"express":"1","react":"1"}}`, "laravel-modules", []string{"laravel-std"}},
+		{`{"dependencies":{"vue":"3"}}`, "laravel-modules", []string{"laravel-std"}},
+	}
+	for _, c := range cases {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "package.json"), []byte(c.deps), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, by := resolve(d, "", c.native, c.exact...); got != "generic" {
+			t.Errorf("resolve(%s) = %s (%s), want generic", c.deps, got, by)
+		}
 	}
 }
