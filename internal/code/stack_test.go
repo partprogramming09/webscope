@@ -1,6 +1,7 @@
 package code
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -57,5 +58,24 @@ func TestDetectStackFromEnv(t *testing.T) {
 	t.Setenv("WEBSCOPE_STACK", "")
 	if s := (&Tool{Backend: filepath.Join(root, "express")}).stack(); s.Back.Name() != "generic" {
 		t.Errorf("express backend answers through %s", s.Back.Name())
+	}
+}
+
+func TestResolveOtherSideAdapterIsGeneric(t *testing.T) {
+	cases := []struct {
+		deps, native string
+		exact        []string
+	}{
+		{`{"dependencies":{"express":"1","react":"1"}}`, "laravel-modules", []string{"laravel-std"}},
+		{`{"dependencies":{"vue":"3"}}`, "laravel-modules", []string{"laravel-std"}},
+	}
+	for _, c := range cases {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "package.json"), []byte(c.deps), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, by := resolve(d, "", c.native, c.exact...); got != "generic" {
+			t.Errorf("resolve(%s) = %s (%s), want generic", c.deps, got, by)
+		}
 	}
 }

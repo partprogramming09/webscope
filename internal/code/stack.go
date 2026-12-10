@@ -141,6 +141,9 @@ func resolve(root, force, native string, exact ...string) (adapter, by string) {
 		return "generic", f.By + " (" + f.Label + ", no exact adapter: generic)"
 	case slices.Contains(exact, f.Adapter):
 		return f.Adapter, f.By
+	case f.Adapter != "":
+		// an exact adapter of the other side (a Node backend with react in its package.json): this side reads it as generic
+		return "generic", f.By + " (" + f.Label + ", no exact adapter on this side: generic)"
 	}
 	return native, "default: no marker"
 }
