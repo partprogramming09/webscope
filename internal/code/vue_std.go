@@ -55,7 +55,7 @@ func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
 		if !ok {
 			continue
 		}
-		rel, _ := filepath.Rel(root, f)
+		rel, _ := filepath.Rel(base, f)
 		rel = filepath.ToSlash(rel)
 		if !routerFile(rel, text) {
 			continue
@@ -85,7 +85,7 @@ func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
 		if !ok {
 			continue
 		}
-		rel, _ := filepath.Rel(root, f)
+		rel, _ := filepath.Rel(base, f)
 		rel = filepath.ToSlash(rel)
 		for _, h := range read(text) {
 			m := ensure(moduleOf(rel, h.url, names))
@@ -122,13 +122,18 @@ func routeModule(path string) string {
 	return strings.SplitN(path, "/", 2)[0]
 }
 
-// moduleOf names the module whose name appears in the file path or in the URL; with none it is shared.
+// moduleOf names the module whose name appears in the file path or in the URL; with none, the folder after a modules folder of the path (an app
+// with no router often groups its code that way), else shared.
 func moduleOf(rel, url string, names []string) string {
 	lowRel, lowURL := strings.ToLower(rel), strings.ToLower(url)
 	for _, n := range names {
 		if n != "shared" && (strings.Contains(lowRel, strings.ToLower(n)) || strings.Contains(lowURL, strings.ToLower(n))) {
 			return n
 		}
+	}
+	parts := strings.Split(rel, "/")
+	if i := slices.Index(parts, "modules"); i >= 0 && i+2 < len(parts) {
+		return parts[i+1]
 	}
 	return "shared"
 }

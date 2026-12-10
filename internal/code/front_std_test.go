@@ -104,13 +104,13 @@ func TestAdapterVueStdComposablesAndStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(mods["orders"].composables, "composables/useOrders.js") {
+	if !slices.Contains(mods["orders"].composables, "src/composables/useOrders.js") {
 		t.Errorf("orders composables: %v", mods["orders"].composables)
 	}
-	if !slices.Contains(mods["orders"].stores, "stores/useOrders.js") {
+	if !slices.Contains(mods["orders"].stores, "src/stores/useOrders.js") {
 		t.Errorf("orders stores: %v", mods["orders"].stores)
 	}
-	if !slices.Contains(mods["shared"].stores, "stores/useAuth.js") {
+	if !slices.Contains(mods["shared"].stores, "src/stores/useAuth.js") {
 		t.Errorf("shared stores: %v", mods["shared"].stores)
 	}
 }
@@ -122,7 +122,7 @@ func TestAdapterVueStdMapListsTheRouteAndItsCalls(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## orders", "route /orders (orders) -> ../views/OrdersView.vue", "api POST /api/orders", "api GET /api/orders/1",
-		"composable composables/useOrders.js", "store stores/useOrders.js",
+		"composable src/composables/useOrders.js", "store src/stores/useOrders.js",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q:\n%s", want, out)
@@ -130,5 +130,19 @@ func TestAdapterVueStdMapListsTheRouteAndItsCalls(t *testing.T) {
 	}
 	if strings.Contains(out, "GET /api/clients") || strings.Contains(out, "GET /api/health") {
 		t.Errorf("orders shows calls of other modules:\n%s", out)
+	}
+}
+
+func TestAdapterVueStdModuleFolderWithoutRoute(t *testing.T) {
+	cases := []struct{ rel, url, want string }{
+		{"src/runtime/modules/leads/api/leadApi.ts", "/leads", "leads"},
+		{"src/modules/x.ts", "/x", "shared"},
+		{"src/api/http.ts", "/ping", "shared"},
+		{"src/views/OrdersView.vue", "/api/orders", "orders"},
+	}
+	for _, c := range cases {
+		if got := moduleOf(c.rel, c.url, []string{"orders", "shared"}); got != c.want {
+			t.Errorf("moduleOf(%q, %q) = %q, want %q", c.rel, c.url, got, c.want)
+		}
 	}
 }
