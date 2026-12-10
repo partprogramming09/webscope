@@ -234,6 +234,14 @@ func fileRoutes(files []string, all fsx.Lines, pick func(string) bool, std bool)
 	return routes
 }
 
+// routeFiles names the files an exact backend adapter reads its routes from, for the answers that cite them.
+func routeFiles(b Backend) string {
+	if b.Name() == "laravel-std" {
+		return "routes/api.php and routes/web.php"
+	}
+	return "Routes/*.php"
+}
+
 // limited expands a resource declaration into the routes its only/except keeps.
 func limited(statement, cls, uri string, table []struct{ name, verb, suffix string }) []backRoute {
 	limit := limitRe.FindStringSubmatch(statement)
@@ -405,7 +413,7 @@ func (c *Tool) mapBack(args map[string]any) (string, error) {
 		}
 	}
 	out := []string{fmt.Sprintf("Backend of «%s»: from the frontend route to the endpoint (API address), controller, service and table. Next: read(controller, method).", echo(query)),
-		"routes read from: files Routes/*.php (artisan is not run)"}
+		"routes read from: files " + routeFiles(st.Back) + " (artisan is not run)"}
 	if noFront {
 		out = append(out, "WEBSCOPE_FRONT is not set: the answer has backend routes only, with no screens or front calls")
 	}

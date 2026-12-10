@@ -8,8 +8,8 @@ One entry per version, newest first. Tool names are `query`, `page`, `check` and
 
 - **New backend `laravel-std`.** It reads `routes/api.php` (with `api/` assumed, as before) and `routes/web.php`: `Route::get/post/put/patch/delete`, `apiResource` and `resource` with `only`/`except` (`resource` also has `create` and `edit`), `Route::prefix('x')->group(...)`, `Route::group(['prefix' => 'x'], ...)` and `Route::controller(X::class)->group(...)`. Controllers are resolved with the `use` lines of the route file.
 - **Detection.** `artisan` plus a route file and without `app/Modules` gives `laravel-std`; `laravel-modules` keeps priority, and a folder with only `composer.json` still gives `generic`. `WEBSCOPE_STACK=laravel-std` forces it.
-- **Changed:** `contract` asks the resolved stack for its routes, so it reads `laravel-std` too. `laravel-modules` and `vue-modules` print exactly what they did.
-- Checked: route extraction of every form above, `map_back {query: "orders"}` to `OrderController@store`, `contract {endpoint: "POST /api/orders"}` with `StoreOrderRequest`, stack detection, `go vet`, `go test -race`. Not checked: a real Laravel project without `app/Modules`; the fixture is the only sample.
+- **Changed:** `contract` asks the resolved stack for its routes, so it reads `laravel-std` too. `laravel-modules` and `vue-modules` print exactly what they did. On `laravel-std` the line `routes read from:` of `map_back` and the `contract` error name `routes/api.php and routes/web.php` instead of `Routes/*.php`.
+- Checked: route extraction of every form above, `map_back {query: "orders"}` to `OrderController@store`, `contract {endpoint: "POST /api/orders"}` with `StoreOrderRequest`, stack detection, `go vet`, `go test -race`. On a real Laravel project without `app/Modules`, `map_back` found the 7 routes that name a controller (the 3 closures are left out by design). Not checked: `Route::prefix(...)->controller(...)->group(...)` chains, and string actions (`'X@m'`) of Laravel 7 and older.
 
 ## 0.7.29 — 2026-12-09
 
