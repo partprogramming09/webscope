@@ -27,7 +27,7 @@ func stdRouteFile(f string) bool {
 
 var (
 	resourceCall    = regexp.MustCompile(`(?s)Route::resource\(\s*'([^']*)'\s*,\s*([\w\\]+)::class([^;]*);`)
-	methodCall      = regexp.MustCompile(`(?s)Route::(get|post|put|patch|delete)\(\s*'([^']*)'\s*,\s*'(\w+)'\s*\)\s*;`)
+	methodCall      = regexp.MustCompile(`(?s)Route::(get|post|put|patch|delete)\(\s*'([^']*)'\s*,\s*'(\w+)'\s*\)\s*(?:->[^;]*)?;`)
 	prefixGroup     = regexp.MustCompile(`(?s)Route::group\(\s*\[([^\]]*)\]\s*,\s*function\s*\([^)]*\)\s*\{`)
 	prefixKey       = regexp.MustCompile(`['"]prefix['"]\s*=>\s*['"]([^'"]+)['"]`)
 	controllerGroup = regexp.MustCompile(`(?s)Route::controller\(\s*([\w\\]+)::class\s*\)[^;{]*?->group\(\s*function\s*\([^)]*\)\s*\{`)

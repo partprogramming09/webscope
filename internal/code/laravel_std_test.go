@@ -112,3 +112,9 @@ func TestLaravelStdIsForcedByEnv(t *testing.T) {
 		t.Errorf("forced backend answers through %s", s.Back.Name())
 	}
 }
+
+func TestAdapterLaravelStdNamedMethodRoute(t *testing.T) {
+	if !methodCall.MatchString("Route::get('/x', 'index')->name('x');") {
+		t.Fatal("a controller-group route with ->name() is not read")
+	}
+}

@@ -17,8 +17,8 @@ var (
 	fetchMethod   = regexp.MustCompile(`method\s*:\s*['"](\w+)['"]`)
 	axiosInstance = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(`)
 	kyInstance    = regexp.MustCompile(`(\w+)\s*=\s*ky\.(?:create|extend)\(`)
-	axiosCreate   = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(\s*\{([^}]*)\}`)
-	kyCreate      = regexp.MustCompile(`(\w+)\s*=\s*ky\.(?:create|extend)\(\s*\{([^}]*)\}`)
+	axiosCreate   = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(\s*\{`)
+	kyCreate      = regexp.MustCompile(`(\w+)\s*=\s*ky\.(?:create|extend)\(\s*\{`)
 	instanceBase  = regexp.MustCompile(`(?:baseURL|prefixUrl)\s*:\s*['"]([^'"]+)['"]`)
 	urlHead       = regexp.MustCompile(`^(?:\$\{[^}]*\}|https?://[^/]+)`)
 )
@@ -36,9 +36,9 @@ func scanCalls(texts map[string]string) func(text string) []call {
 			}
 		}
 		for _, re := range []*regexp.Regexp{axiosCreate, kyCreate} {
-			for _, m := range re.FindAllStringSubmatch(text, -1) {
-				if b := instanceBase.FindStringSubmatch(m[2]); b != nil {
-					base[m[1]] = strings.TrimRight(b[1], "/")
+			for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+				if b := instanceBase.FindStringSubmatch(braced(text, m[1]-1)); b != nil {
+					base[text[m[2]:m[3]]] = strings.TrimRight(b[1], "/")
 				}
 			}
 		}
@@ -47,7 +47,8 @@ func scanCalls(texts map[string]string) func(text string) []call {
 	return func(text string) []call {
 		var out []call
 		add := func(verb, url, prefix string, at int) {
-			if prefix != "" && url != prefix && !strings.HasPrefix(url, prefix+"/") && !strings.Contains(url, "://") && !strings.HasPrefix(url, "${") {
+			bare := "/" + strings.TrimLeft(url, "/")
+			if prefix != "" && bare != prefix && !strings.HasPrefix(bare, prefix+"/") && !strings.Contains(url, "://") && !strings.HasPrefix(url, "${") {
 				url = prefix + "/" + strings.TrimLeft(url, "/")
 			}
 			out = append(out, call{verb: verb, url: urlHead.ReplaceAllString(url, ""), at: at})
@@ -75,4 +76,20 @@ func scanCalls(texts map[string]string) func(text string) []call {
 		slices.SortFunc(out, func(a, b call) int { return a.at - b.at })
 		return out
 	}
+}
+
+// braced is the object literal that opens at text[open], to its matching brace or at most 2000 bytes: nested headers and params stay inside it.
+func braced(text string, open int) string {
+	depth := 0
+	for i := open; i < len(text) && i < open+2000; i++ {
+		switch text[i] {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 {
+				return text[open : i+1]
+			}
+		}
+	}
+	return text[open:min(len(text), open+2000)]
 }

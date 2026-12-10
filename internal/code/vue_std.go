@@ -25,8 +25,14 @@ func (vueStd) Modules(base string) (map[string]*frontModule, []string, error) {
 // stdModules is the skeleton shared by the exact frontend adapters: the .js .ts .vue .jsx and .tsx files under src (or the root), the routes
 // routesOf reads from each file in the module of the route's first segment, and the calls, composables and stores in the module of their file or URL.
 func stdModules(base string, routesOf func(rel, text string) []frontRoute) (map[string]*frontModule, []string, error) {
+	if real, err := filepath.EvalSymlinks(base); err == nil {
+		base = real // the walk returns resolved paths: file paths print relative to the same folder
+	}
 	root := base
-	if d, err := filepath.EvalSymlinks(filepath.Join(base, "src")); err == nil && strings.HasPrefix(d, base+string(filepath.Separator)) {
+	// a Next or Nuxt project can keep app/ or pages/ at the root next to a src folder for other code: then the root is read
+	_, appErr := os.Stat(filepath.Join(base, "app"))
+	_, pagesErr := os.Stat(filepath.Join(base, "pages"))
+	if d, err := filepath.EvalSymlinks(filepath.Join(base, "src")); err == nil && strings.HasPrefix(d, base+string(filepath.Separator)) && appErr != nil && pagesErr != nil {
 		root = d
 	}
 	files, _, err := fsx.WalkFiles(root, func(n string) bool {

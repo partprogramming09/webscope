@@ -34,32 +34,40 @@ func (nuxtStd) Modules(base string) (map[string]*frontModule, []string, error) {
 }
 
 var (
-	jsxRoute     = regexp.MustCompile(`<Route\b[^>]*?\bpath=(?:"([^"]*)"|'([^']*)'|` + "`([^`]*)`" + `)[^>]*>`)
-	routeObject  = regexp.MustCompile(`\{[^{}]*\bpath:\s*['"]([^'"]+)['"][^{}]*\}`)
+	jsxTag       = regexp.MustCompile(`<Route\b`)
+	jsxPath      = regexp.MustCompile(`\bpath=(?:"([^"]*)"|'([^']*)'|` + "`([^`]*)`" + `)`)
+	objectPath   = regexp.MustCompile(`\bpath\s*:\s*['"]([^'"]+)['"]`)
 	routeViewRef = regexp.MustCompile(`element(?:=\{|\s*:\s*)<\s*([A-Za-z_$][\w$.]*)|Component\s*:\s*([A-Za-z_$][\w$.]*)`)
 )
 
-// reactRoutes reads the <Route path="..." element={<X />} /> tags of any file and the { path, element|Component } objects of the files that call
-// createBrowserRouter, createHashRouter or useRoutes. A child relative path (':id') is kept as written.
+// reactRoutes reads the <Route path="..." element={<X />} /> tags of any file (attributes in any order) and the path: entries of route objects in
+// the files that call createBrowserRouter, createHashRouter or useRoutes, a parent with children included. A child relative path (':id') is kept
+// as written. Each route reads its view from its own text: up to the next tag or path, at most 400 bytes.
 func reactRoutes(rel, text string) []frontRoute {
 	var out []frontRoute
+	own := func(starts [][]int, i int) string {
+		end := len(text)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		return text[starts[i][0]:min(end, starts[i][0]+400)]
+	}
 	add := func(path, view string, at int) {
 		if path != "" {
 			out = append(out, frontRoute{path: path, name: "-", view: view, at: fmt.Sprintf("%s:%d", rel, lineAt(text, at))})
 		}
 	}
-	for _, m := range jsxRoute.FindAllStringSubmatchIndex(text, -1) {
-		path := ""
-		for g := 2; g <= 6; g += 2 {
-			if m[g] >= 0 {
-				path = text[m[g]:m[g+1]]
-			}
+	tags := jsxTag.FindAllStringIndex(text, -1)
+	for i := range tags {
+		seg := own(tags, i)
+		if m := jsxPath.FindStringSubmatch(seg); m != nil {
+			add(m[1]+m[2]+m[3], reactView(seg), tags[i][0])
 		}
-		add(path, reactView(text[m[0]:m[1]]), m[0])
 	}
 	if strings.Contains(text, "createBrowserRouter") || strings.Contains(text, "createHashRouter") || strings.Contains(text, "useRoutes") {
-		for _, m := range routeObject.FindAllStringSubmatchIndex(text, -1) {
-			add(text[m[2]:m[3]], reactView(text[m[0]:m[1]]), m[0])
+		paths := objectPath.FindAllStringSubmatchIndex(text, -1)
+		for i, m := range paths {
+			add(text[m[2]:m[3]], reactView(own(paths, i)), m[0])
 		}
 	}
 	return out

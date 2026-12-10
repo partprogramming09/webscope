@@ -1,6 +1,7 @@
 package code
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -196,5 +197,54 @@ func TestAdapterVueStdModuleFolderWithoutRoute(t *testing.T) {
 		if got := moduleOf(c.rel, c.url, []string{"orders", "shared"}); got != c.want {
 			t.Errorf("moduleOf(%q, %q) = %q, want %q", c.rel, c.url, got, c.want)
 		}
+	}
+}
+
+func TestAdapterReviewEdges(t *testing.T) {
+	routes := func(rs []frontRoute) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.path+" "+r.view)
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"react parent with children", routes(reactRoutes("a.jsx", "createBrowserRouter([{ path: '/', element: <Root />, children: [{ path: 'orders', element: <O /> }] }])")), []string{"/ Root", "orders O"}},
+		{"react element before path", routes(reactRoutes("a.jsx", `<Route element={<Orders />} path="/orders" />`)), []string{"/orders Orders"}},
+	}
+	src := "const x = axios.create({ headers: { a: 1 }, baseURL: '/api' })\nconst y = axios.create({ timeout: 1 })\nconst z = axios.create({ baseURL: '/v1' })\nx.get('/orders')\ny.get('/a')\nz.get('v1/b')"
+	var heads []string
+	for _, c := range scanCalls(map[string]string{"a": src})(src) {
+		heads = append(heads, c.verb+" "+c.url)
+	}
+	cases = append(cases, struct {
+		name string
+		got  []string
+		want []string
+	}{"baseURL after nested object, no semicolons, no double prefix", heads, []string{"GET /api/orders", "GET /a", "GET v1/b"}})
+	for _, c := range cases {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
+		}
+	}
+}
+
+func TestAdapterNextAppAtRootBesideSrc(t *testing.T) {
+	d := t.TempDir()
+	for p, s := range map[string]string{"app/orders/page.tsx": "x", "src/lib/a.ts": "x"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(d, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, p), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mods, _, err := nextStd{}.Modules(d)
+	if err != nil || mods["orders"] == nil || len(mods["orders"].routes) != 1 || mods["orders"].routes[0].view != "app/orders/page.tsx" {
+		t.Fatalf("orders module = %+v, err %v", mods["orders"], err)
 	}
 }
