@@ -160,12 +160,14 @@ func (s *Source) TenantHint(ctx context.Context, msg, tenant string) string {
 	return hint
 }
 
-// Check is CheckSQLFor with the engine the URL names, known before any connection: the text is read under PostgreSQL's rules only when PostgreSQL
+// Check is CheckSQLFor with the engine the URL names, known before any connection: the text is read under PostgreSQL's or T-SQL's rules only when that engine
 // will run it, and under the blind MySQL-and-SQLite pair otherwise. Every read of user SQL goes through it.
 func (s *Source) Check(stmt string) (string, error) {
 	driver := ""
 	if l := strings.ToLower(s.URL); strings.HasPrefix(l, "postgres://") || strings.HasPrefix(l, "postgresql://") {
 		driver = "postgres"
+	} else if strings.HasPrefix(l, "sqlserver://") || strings.HasPrefix(l, "mssql://") {
+		driver = "sqlserver"
 	}
 	return CheckSQLFor(driver, stmt)
 }

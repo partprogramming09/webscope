@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.33 — 2026-12-11
+
+**The query guard reads T-SQL.** A `sqlserver://` (or `mssql://`) URL makes `Source.Check` read the statement under SQL Server's rules before any connection; nothing connects to SQL Server yet (0.7.34). MySQL, SQLite and PostgreSQL read exactly as before.
+
+- **Lexicon.** `'…'` closes with `''` and has no backslash escape (`N'…'` too), `[x]` closes with `]]`, `"x"` is an identifier, `/* */` nests, `--` is always a comment (to a LF or CR), `#` is not a comment and the backtick is not a quote.
+- **Start.** Only `SELECT` or `WITH`; `SHOW`, `DESCRIBE` and `EXPLAIN` do not exist in T-SQL.
+- **No `;` needed.** T-SQL runs `SELECT 1 DELETE FROM t` as two statements, so the write words (`INSERT UPDATE DELETE MERGE EXEC EXECUTE BEGIN COMMIT ROLLBACK SAVE SET USE DECLARE WAITFOR DBCC KILL BACKUP RESTORE SHUTDOWN RECONFIGURE CHECKPOINT BULK CREATE ALTER DROP TRUNCATE GRANT DENY REVOKE READTEXT WRITETEXT UPDATETEXT`), `INTO`, `OPENQUERY/OPENROWSET/OPENDATASOURCE/OPENXML`, the hints `UPDLOCK XLOCK TABLOCKX TABLOCK HOLDLOCK PAGLOCK`, calls to `xp_*` and `sp_*`, `NEXT VALUE FOR` and `WHILE` are refused anywhere outside quotes. A keyword stuck to a number (`1DELETE`) is read as the keyword. A `[name]` or `"name"` is an identifier: a column `[update]` reads; a bracketed function name is refused only when called.
+- Checked: `TestMSSQLGuardRefuses` and `TestMSSQLGuardAccepts` (tables of known bypasses and valid reads), `TestSourceCheckReadsTheEngineOfTheURLBeforeConnecting`, `go vet`, `go test -race`. Not checked: against a SQL Server (0.7.34). Known limit: an unbracketed column named like a refused word (`save`, `kill`) must be written `[save]`.
+
 ## 0.7.32 — 2026-12-09
 
 **`code map`, `map_back`, `flows` and `cases` read a React, a Next and a Nuxt project.** Projects with `react-router`, `next` or `nuxt` now have an exact adapter instead of the generic estimate, and the three share the file reading that `vue-std` already had.

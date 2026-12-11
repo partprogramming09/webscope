@@ -24,6 +24,9 @@ func CheckSQLFor(driver, stmt string) (string, error) {
 	if driver == "postgres" {
 		return checkDialect(stmt, enginePostgres)
 	}
+	if driver == "sqlserver" {
+		return checkMSSQL(stmt)
+	}
 	out, err := checkDialect(stmt, engineMySQL)
 	if err != nil {
 		return "", err
@@ -41,6 +44,7 @@ const (
 	engineMySQL engine = iota
 	engineSQLite
 	enginePostgres
+	engineMSSQL
 )
 
 func checkDialect(stmt string, eng engine) (string, error) {
@@ -179,7 +183,7 @@ func firstWord(code string) string {
 // The rules are those of eng: SQLite has [bracket] identifiers and no backslash escapes; PostgreSQL has $tag$ quotes, E” strings, nested comments
 // and # as an operator, and reads plain strings without backslash escapes (the session sets standard_conforming_strings=on).
 func mask(s string, eng engine) (string, []quotedName, error) {
-	sqlite, pg := eng == engineSQLite, eng == enginePostgres
+	sqlite, pg, mssql := eng == engineSQLite, eng == enginePostgres, eng == engineMSSQL
 	b := []byte(s)
 	var names []quotedName // what sits between quotes as an identifier, read in the same pass that masks literals and comments
 	isIdent := func(k int) bool {
@@ -201,9 +205,9 @@ func mask(s string, eng engine) (string, []quotedName, error) {
 			}
 			blank(i+len(tag), i+len(tag)+end)
 			i += len(tag) + end + len(tag)
-		case c == '\'' || c == '"' || c == '`':
+		case c == '\'' || c == '"' || c == '`' && !mssql: // T-SQL has no backtick quote: it stays code, so what it would hide is read
 			// PostgreSQL: a backslash escapes only inside E'…'; U&"…" can spell a function name with escapes, so it is refused.
-			escapes := !sqlite && c != '`' && !pg || pg && c == '\'' && i > 0 && (b[i-1] == 'E' || b[i-1] == 'e') && !isIdent(i-2)
+			escapes := !sqlite && c != '`' && !pg && !mssql || pg && c == '\'' && i > 0 && (b[i-1] == 'E' || b[i-1] == 'e') && !isIdent(i-2)
 			if pg && c == '"' && i >= 2 && b[i-1] == '&' && (b[i-2] == 'U' || b[i-2] == 'u') {
 				return "", nil, errors.New("U&\"…\" identifiers are not allowed")
 			}
@@ -229,26 +233,29 @@ func mask(s string, eng engine) (string, []quotedName, error) {
 			}
 			blank(i+1, j)
 			i = j + 1
-		case c == '[' && sqlite: // a SQLite identifier: nothing inside it is code
+		case c == '[' && (sqlite || mssql): // an identifier: nothing inside it is code. T-SQL doubles the closing bracket: [a]]b] is one name, a]b.
 			j := i + 1
-			for j < len(b) && b[j] != ']' {
+			for j < len(b) && (b[j] != ']' || mssql && j+1 < len(b) && b[j+1] == ']') {
+				if b[j] == ']' {
+					j++
+				}
 				j++
 			}
 			if j >= len(b) {
 				return "", nil, errors.New("unterminated [identifier]")
 			}
-			names = append(names, quotedName{text: string(b[i+1 : j]), end: j + 1})
+			names = append(names, quotedName{text: strings.ReplaceAll(string(b[i+1:j]), "]]", "]"), end: j + 1})
 			blank(i+1, j)
 			i = j + 1
-		case (c == '#' && !pg) || (c == '-' && i+1 < len(b) && b[i+1] == '-' && (sqlite || pg || i+2 >= len(b) || strings.IndexByte(" \t\r\n", b[i+2]) >= 0)): // MySQL: -- needs a space after it; SQLite: it is always a comment. # is a comment for MySQL and an illegal token for SQLite (the statement fails to prepare, nothing runs).
+		case (c == '#' && !pg && !mssql) || (c == '-' && i+1 < len(b) && b[i+1] == '-' && (sqlite || pg || mssql || i+2 >= len(b) || strings.IndexByte(" \t\r\n", b[i+2]) >= 0)): // MySQL: -- needs a space after it; SQLite: it is always a comment. # is a comment for MySQL and an illegal token for SQLite (the statement fails to prepare, nothing runs).
 			j := i
-			for j < len(b) && b[j] != '\n' {
+			for j < len(b) && b[j] != '\n' && !(mssql && b[j] == '\r') { // T-SQL: a lone CR may end the line too; reading more code than it does only refuses more
 				j++
 			}
 			blank(i, j)
 			i = j
 		case c == '/' && i+1 < len(b) && b[i+1] == '*':
-			if i+2 < len(b) && (b[i+2] == '!' || (b[i+2] == 'M' && i+3 < len(b) && b[i+3] == '!')) {
+			if !mssql && i+2 < len(b) && (b[i+2] == '!' || (b[i+2] == 'M' && i+3 < len(b) && b[i+3] == '!')) {
 				return "", nil, errors.New("executable comment /*! ... */ is not allowed")
 			}
 			end := i + 2
@@ -256,7 +263,7 @@ func mask(s string, eng engine) (string, []quotedName, error) {
 				switch {
 				case end+1 >= len(b):
 					return "", nil, errors.New("unterminated comment")
-				case pg && b[end] == '/' && b[end+1] == '*':
+				case (pg || mssql) && b[end] == '/' && b[end+1] == '*':
 					depth++
 					end += 2
 				case b[end] == '*' && b[end+1] == '/':
@@ -294,4 +301,66 @@ func dollarTag(b []byte) int {
 		}
 	}
 	return 0
+}
+
+// mssqlWords are the words that start a statement that is not a read, or that change the session, take locks or run SQL the guard cannot see.
+// T-SQL accepts several statements with no ';' between them (SELECT 1 DELETE FROM t), so they are refused in any position outside quotes.
+var mssqlWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`INSERT UPDATE DELETE MERGE EXEC EXECUTE BEGIN COMMIT ROLLBACK SAVE SET USE DECLARE WAITFOR WHILE DBCC KILL BACKUP RESTORE
+		SHUTDOWN RECONFIGURE CHECKPOINT BULK CREATE ALTER DROP TRUNCATE GRANT DENY REVOKE OPENQUERY OPENROWSET OPENDATASOURCE OPENXML READTEXT WRITETEXT
+		UPDATETEXT UPDLOCK XLOCK TABLOCKX TABLOCK HOLDLOCK PAGLOCK INTO`) {
+		mssqlWords[w] = true
+	}
+}
+
+// mssqlCall matches a call to a system procedure family; mssqlFuncs are the names refused when called between brackets or quotes.
+var (
+	mssqlCall  = regexp.MustCompile(`(?i)\b(?:xp|sp)_\w*\s*\(`)
+	mssqlFuncs = map[string]bool{"OPENQUERY": true, "OPENROWSET": true, "OPENDATASOURCE": true, "OPENXML": true}
+)
+
+// checkMSSQL is the guard under T-SQL's rules alone: one statement that starts with SELECT or WITH and holds none of the words of mssqlWords
+// outside quotes, no call to xp_* or sp_* and no NEXT VALUE FOR (it advances a sequence). A [name] or "name" is an identifier: [update] is a column.
+func checkMSSQL(stmt string) (string, error) {
+	code, names, err := mask(stmt, engineMSSQL)
+	if err != nil {
+		return "", err
+	}
+	end := len(code)
+	for end > 0 && strings.IndexByte(";  \n\t\r", code[end-1]) >= 0 {
+		end--
+	}
+	code, stmt = code[:end], stmt[:end]
+	if strings.TrimSpace(code) == "" {
+		return "", errors.New("empty statement")
+	}
+	if strings.Contains(code, ";") {
+		return "", errors.New("one statement only: remove the inner ';'")
+	}
+	if first := firstWord(code); !strings.EqualFold(first, "SELECT") && !strings.EqualFold(first, "WITH") {
+		return "", fmt.Errorf("the statement must start with SELECT or WITH, not %q", first)
+	}
+	prev := ""
+	// T-SQL reads a keyword stuck to a number (1DELETE is 1 then DELETE), so a leading run of digits is cut off the word.
+	for _, w := range strings.FieldsFunc(code, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
+		w = strings.ToUpper(strings.TrimLeft(w, "0123456789"))
+		if mssqlWords[w] {
+			return "", fmt.Errorf("%s is not allowed: T-SQL runs a second statement with no ';', so a write, a lock, a session change or SQL the guard cannot see is refused anywhere", w)
+		}
+		if prev == "NEXT" && w == "VALUE" {
+			return "", errors.New("NEXT VALUE FOR advances a sequence")
+		}
+		prev = w
+	}
+	if m := mssqlCall.FindString(code); m != "" {
+		return "", fmt.Errorf("%s is not allowed: system procedures run SQL the guard cannot see", strings.ToUpper(strings.TrimRight(m, "( \t\r\n")))
+	}
+	for _, q := range names {
+		if n := strings.ToUpper(strings.TrimSpace(q.text)); q.called && (mssqlFuncs[n] || mssqlCall.MatchString(q.text+"(")) {
+			return "", fmt.Errorf("%s is not allowed, even between quotes", n)
+		}
+	}
+	return strings.TrimSpace(stmt), nil
 }
