@@ -49,7 +49,7 @@ func whereOf(args map[string]any, name string) (cols []string, vals []any, err e
 
 // readTx runs one parameterised read in a read-only transaction and hands the rows to scan. The statement is built after the engine is known, so
 // identifiers are quoted and placeholders numbered the way that engine wants; every name in it was checked as a plain identifier by the caller.
-func (c *Tool) readTx(ctx context.Context, tenant string, build func(dl db.Dialect) string, params []any, scan func(*sql.Rows) error) error {
+func (c *Tool) readTx(ctx context.Context, tenant string, build func(dl db.Dialect) string, params []any, scan func(db.Dialect, *sql.Rows) error) error {
 	conn, driver, err := c.Src.Open(ctx, tenant)
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func (c *Tool) readTx(ctx context.Context, tenant string, build func(dl db.Diale
 		return c.Src.Annotate(ctx, conn, driver, stmt, tenant, err)
 	}
 	defer rows.Close()
-	return scan(rows)
+	return scan(dl, rows)
 }
 
 // oneRow is the single row of table that the where columns pick: all its columns, NULL as nil.
@@ -80,19 +80,15 @@ func (c *Tool) oneRow(ctx context.Context, tenant, table, side string, cols []st
 		for i, k := range cols {
 			conds[i] = dl.Quote(k) + " = ?"
 		}
-		return "SELECT * FROM " + dl.Quote(table) + " WHERE " + strings.Join(conds, " AND ") + " LIMIT 2"
+		return dl.Select(2, "*", dl.Quote(table)+" WHERE "+strings.Join(conds, " AND "))
 	}
-	err := c.readTx(ctx, tenant, build, vals, func(rows *sql.Rows) (err error) {
+	err := c.readTx(ctx, tenant, build, vals, func(dl db.Dialect, rows *sql.Rows) (err error) {
 		if names, err = rows.Columns(); err != nil {
 			return err
 		}
 		for rows.Next() && len(found) < 2 {
 			cells := make([]sql.NullString, len(names))
-			ptrs := make([]any, len(names))
-			for i := range cells {
-				ptrs[i] = &cells[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
+			if err := dl.ScanText(rows, cells); err != nil {
 				return err
 			}
 			r := make([]*string, len(names))
@@ -121,7 +117,7 @@ func (c *Tool) oneRow(ctx context.Context, tenant, table, side string, cols []st
 func (c *Tool) countRows(ctx context.Context, tenant, table, col string, val any) (n int, err error) {
 	err = c.readTx(ctx, tenant, func(dl db.Dialect) string {
 		return "SELECT COUNT(*) FROM " + dl.Quote(table) + " WHERE " + dl.Quote(col) + " = ?"
-	}, []any{val}, func(rows *sql.Rows) error {
+	}, []any{val}, func(dl db.Dialect, rows *sql.Rows) error {
 		if rows.Next() {
 			return rows.Scan(&n)
 		}
@@ -276,8 +272,8 @@ func (c *Tool) childValues(ctx context.Context, tenant, table, col string, val a
 	var set childSet
 	var names []string
 	err := c.readTx(ctx, tenant, func(dl db.Dialect) string {
-		return "SELECT * FROM " + dl.Quote(table) + " WHERE " + dl.Quote(col) + " = ? LIMIT " + strconv.Itoa(maxChildRows+1)
-	}, []any{val}, func(rows *sql.Rows) error {
+		return dl.Select(maxChildRows+1, "*", dl.Quote(table)+" WHERE "+dl.Quote(col)+" = ?")
+	}, []any{val}, func(dl db.Dialect, rows *sql.Rows) error {
 		var err error
 		if names, err = rows.Columns(); err != nil {
 			return err
@@ -285,11 +281,7 @@ func (c *Tool) childValues(ctx context.Context, tenant, table, col string, val a
 		set.cols = make([][]string, len(names))
 		for rows.Next() {
 			cells := make([]sql.NullString, len(names))
-			ptrs := make([]any, len(names))
-			for i := range cells {
-				ptrs[i] = &cells[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
+			if err := dl.ScanText(rows, cells); err != nil {
 				return err
 			}
 			set.n++
@@ -320,7 +312,7 @@ func (c *Tool) childValues(ctx context.Context, tenant, table, col string, val a
 
 // columnNames are the columns of a table, read with a SELECT that returns no row.
 func (c *Tool) columnNames(ctx context.Context, tenant, table string) (cols []string, err error) {
-	err = c.readTx(ctx, tenant, func(dl db.Dialect) string { return "SELECT * FROM " + dl.Quote(table) + " LIMIT 0" }, nil, func(rows *sql.Rows) (e error) {
+	err = c.readTx(ctx, tenant, func(dl db.Dialect) string { return dl.Select(0, "*", dl.Quote(table)) }, nil, func(_ db.Dialect, rows *sql.Rows) (e error) {
 		cols, e = rows.Columns()
 		return e
 	})
@@ -423,7 +415,11 @@ func (c *Tool) leftovers(ctx context.Context, args map[string]any) (string, erro
 		if markCol != "" {
 			where += fmt.Sprintf(" AND (%s IS NULL OR %s <> '%s')", markCol, markCol, markVal)
 		}
-		_, _, rows, err := c.readAll(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d", idCol, table, where, idCol, maxLeftoverIDs+1), input.Str(args, "tenant"))
+		_, driver, derr := c.Src.Open(ctx, input.Str(args, "tenant"))
+		if derr != nil {
+			return "", derr
+		}
+		_, _, rows, err := c.readAll(ctx, db.For(driver).Select(maxLeftoverIDs+1, idCol, fmt.Sprintf("%s WHERE %s ORDER BY %s", table, where, idCol)), input.Str(args, "tenant"))
 		if err != nil {
 			return "", err
 		}

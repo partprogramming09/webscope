@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.34 — 2026-12-11
+
+**`query`, `check` and `code` read a SQL Server.** `sqlserver://user:password@host:1433?database=db` (also `mssql://`) opens with go-mssqldb v1.12.0. MySQL, SQLite and PostgreSQL print exactly as before.
+
+- **Driver, measured against SQL Server 2022.** `BeginTx(ReadOnly: true)` fails ("read-only transactions are not supported"), so there the layers are the guard, the rollback and a login with only `db_datareader`. `?` is not a placeholder (`Incorrect syntax near '?'`) and `$1` silently reads a wrong value: the dialect writes `@p1`, `@p2`…
+- **Connection.** The tenant is a database set as a connection parameter, never a `USE`; connect and dial timeout of 5 s unless the URL sets them; a URL that does not parse fails without quoting it (it carries the password).
+- **Dialect.** `[x]` quoting (`]` doubled), `NVARCHAR(MAX)`, `INFORMATION_SCHEMA` with `SCHEMA_NAME()` for columns, tables and `code fields`, `TOP (n)` where the others use `LIMIT n` (new `Dialect.Select`), and hints for `Invalid object name` / `Invalid column name`.
+- **Values.** A `uniqueidentifier` prints as its canonical text (the driver gives 16 bytes in a mixed order), a `bit` as 1 or 0, a `time` and a `date` without the date or time they do not have; `decimal` keeps its scale and NULL stays `\N`. A `datetime2` prints to the second, as the other engines do.
+- Checked: `TestSQLServer*` against a SQL Server 2022 container with a fixture of two logins (the URL's builds `zz_*` databases and tables; the `Source` reads as `zz_reader` with only `db_datareader`): TSV and types, tenant, guard and hints, a write that skips the guard dies by permission, no password in a bad-URL error, `check`, `code fields` and `code rows`. Without `WEBSCOPE_TEST_MSSQL` they skip. Not checked: Azure SQL, Windows authentication, `encrypt` settings of a hardened server.
+
 ## 0.7.33 — 2026-12-11
 
 **The query guard reads T-SQL.** A `sqlserver://` (or `mssql://`) URL makes `Source.Check` read the statement under SQL Server's rules before any connection; nothing connects to SQL Server yet (0.7.34). MySQL, SQLite and PostgreSQL read exactly as before.
