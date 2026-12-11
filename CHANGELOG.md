@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.39 — 2026-12-11
+
+**`contract`, `flows` and `cases` read DRF serializers and Pydantic models.**
+
+- **Django (`py_contract.go`).** Follows `serializer_class = XSerializer` or `XSerializer(data=request.data)` in CBVs, ViewSets and function views to the serializer class under `WEBSCOPE_BACKEND`, reading declared `serializers.*Field(required=False, allow_null=True)` fields and `ModelSerializer` `Meta.fields` (marking undeclared `Meta.fields` and `fields='__all__'` as `literal=false`).
+- **FastAPI (`py_contract.go`).** Reads the handler's Pydantic `BaseModel` parameter (local or imported under `WEBSCOPE_BACKEND`), including one level of local `BaseModel` inheritance; marks `Optional[…]`, `X | None` and defaulted fields as optional, and `Optional[…]`/`| None` as nullable.
+- **`contract` dispatch.** Passes `root` to `djangoRoutesCapped` and `fastapiRoutesCapped` and matches `ANY` routes in `pickRoute`.
+- Checked: `TestPyContract`, `TestPyFlowsAndCases`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.38 — 2026-12-11
 
 **`django` and `fastapi` exact backend adapters in `map_back`, `consumers` and `fields`.** Django and FastAPI backends no longer fall back to the generic estimate.

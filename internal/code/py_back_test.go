@@ -192,3 +192,116 @@ func TestPyBackEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestPyContract(t *testing.T) {
+	cases := []struct {
+		name     string
+		dir      string
+		endpoint string
+		want     []string
+		forbid   []string
+	}{
+		{
+			name:     "django DRF explicit serializer",
+			dir:      filepath.Join("testdata", "stacks", "django"),
+			endpoint: "POST /api/orders/create",
+			want: []string{
+				"contract ANY orders/create -> views.create_order",
+				"rules OrderCreateSerializer  orders/serializers.py: 3 keys, 1 required",
+			},
+			forbid: []string{"incomplete:"},
+		},
+		{
+			name:     "django DRF ModelSerializer with Meta.fields",
+			dir:      filepath.Join("testdata", "stacks", "django"),
+			endpoint: "POST /api/drf-orders",
+			want: []string{
+				"contract POST drf-orders -> OrderViewSet",
+				"rules OrderSerializer  orders/serializers.py: 3 keys, 0 required",
+				"incomplete:",
+			},
+		},
+		{
+			name:     "fastapi pydantic BaseModel with inheritance",
+			dir:      filepath.Join("testdata", "stacks", "fastapi"),
+			endpoint: "POST /api/orders",
+			want: []string{
+				"contract POST orders -> create_order",
+				"rules OrderIn  app/schemas.py: 4 keys, 1 required",
+			},
+			forbid: []string{"incomplete:"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := (&Tool{Backend: tc.dir}).contract(map[string]any{"endpoint": tc.endpoint})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("missing %q in:\n%s", w, out)
+				}
+			}
+			for _, f := range tc.forbid {
+				if strings.Contains(out, f) {
+					t.Errorf("unexpected %q in:\n%s", f, out)
+				}
+			}
+		})
+	}
+
+	t.Run("serializer not found", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"manage.py": "",
+			"urls.py":   "from django.urls import path\nfrom views import V\nurlpatterns = [path('x/', V.as_view())]\n",
+			"views.py":  "class V:\n    serializer_class = MissingSerializer\n    def post(self, req): pass\n",
+		})
+		out, err := (&Tool{Backend: root}).contract(map[string]any{"endpoint": "POST /x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "rules MissingSerializer (file not found") {
+			t.Errorf("expected file not found notice:\n%s", out)
+		}
+	})
+
+	t.Run("pydantic model imported from outside backend is not resolved", func(t *testing.T) {
+		outer := t.TempDir()
+		if err := os.WriteFile(filepath.Join(outer, "ext.py"), []byte("from pydantic import BaseModel\nclass ExtIn(BaseModel):\n    secret: str\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		back := filepath.Join(outer, "app")
+		if err := os.MkdirAll(back, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(back, "requirements.txt"), []byte("fastapi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(back, "main.py"), []byte("from fastapi import FastAPI\nfrom ..ext import ExtIn\napp = FastAPI()\n@app.post('/x')\ndef create(body: ExtIn): pass\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := (&Tool{Backend: back}).contract(map[string]any{"endpoint": "POST /x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "rules ExtIn (file not found") {
+			t.Errorf("should not resolve model outside backend:\n%s", out)
+		}
+	})
+}
+
+func TestPyFlowsAndCases(t *testing.T) {
+	front := filepath.Join("testdata", "stacks", "vue-std")
+	for _, back := range []string{"django", "fastapi"} {
+		t.Run(back, func(t *testing.T) {
+			tl := &Tool{Backend: filepath.Join("testdata", "stacks", back), Front: front}
+			if _, err := tl.flows(map[string]any{"module": "orders"}); err != nil && !strings.Contains(err.Error(), "no ") {
+				t.Errorf("flows(%s) unexpected error: %v", back, err)
+			}
+			if _, err := tl.cases(map[string]any{"module": "orders"}); err != nil && !strings.Contains(err.Error(), "no ") {
+				t.Errorf("cases(%s) unexpected error: %v", back, err)
+			}
+		})
+	}
+}

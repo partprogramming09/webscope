@@ -41,9 +41,16 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	routes := back.Routes(files, fsx.Lines{})
-	if back.Name() == "express" {
+	var routes []backRoute
+	switch back.Name() {
+	case "express":
 		routes = expressRoutes(root, files)
+	case "django":
+		routes, _ = djangoRoutesCapped(root, files)
+	case "fastapi":
+		routes, _ = fastapiRoutesCapped(root, files)
+	default:
+		routes = back.Routes(files, fsx.Lines{})
 	}
 	route, ok := pickRoute(routes, method, path)
 	if !ok {
@@ -99,7 +106,7 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 func pickRoute(routes []backRoute, method, path string) (backRoute, bool) {
 	var fit []backRoute
 	for _, r := range routes {
-		if (r.method == method || method == "PATCH" && r.method == "PUT") && uriFits(r.uri, path) {
+		if (r.method == method || r.method == "ANY" || method == "PATCH" && r.method == "PUT") && uriFits(r.uri, path) {
 			fit = append(fit, r)
 		}
 	}
