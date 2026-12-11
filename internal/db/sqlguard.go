@@ -281,7 +281,7 @@ func mask(s string, eng engine) (string, []quotedName, error) {
 	}
 	for k := range names { // after masking, comments between the name and its "(" are blanks
 		e := names[k].end
-		for e < len(b) && strings.IndexByte(" \t\r\n", b[e]) >= 0 {
+		for e < len(b) && strings.IndexByte(" \t\r\n\v\f", b[e]) >= 0 { // T-SQL takes a vertical tab or a form feed as a space too
 			e++
 		}
 		names[k].called = e < len(b) && b[e] == '('
@@ -315,9 +315,18 @@ func init() {
 	}
 }
 
+// mssqlPairs are verbs refused only before these words: alone they are common column names (enable, signature, master).
+var mssqlPairs = map[string]map[string]bool{
+	"ENABLE":  {"TRIGGER": true},
+	"DISABLE": {"TRIGGER": true},
+	"ADD":     {"SENSITIVITY": true, "SIGNATURE": true, "COUNTER": true},
+	"OPEN":    {"SYMMETRIC": true, "MASTER": true},
+	"CLOSE":   {"SYMMETRIC": true, "MASTER": true, "ALL": true},
+}
+
 // mssqlCall matches a call to a system procedure family or to a function that reads a log or trace file; mssqlFuncs are the names refused when called between brackets or quotes.
 var (
-	mssqlCall  = regexp.MustCompile(`(?i)\b(?:xp_\w*|sp_\w*|fn_dblog|fn_dump_dblog|fn_trace_gettable|fn_get_audit_file|fn_xe_file_target_read_file)\s*\(`)
+	mssqlCall  = regexp.MustCompile(`(?i)\b(?:xp_\w*|sp_\w*|fn_dblog|fn_dump_dblog|fn_trace_gettable|fn_get_audit_file|fn_xe_file_target_read_file)[\s\v]*\(`)
 	mssqlFuncs = map[string]bool{"OPENQUERY": true, "OPENROWSET": true, "OPENDATASOURCE": true, "OPENXML": true}
 )
 
@@ -369,10 +378,10 @@ func checkMSSQL(stmt string) (string, error) {
 			if prev == "NEXT" && w == "VALUE" {
 				return "", errors.New("NEXT VALUE FOR advances a sequence")
 			}
-			if (prev == "ENABLE" || prev == "DISABLE") && w == "TRIGGER" {
-				return "", fmt.Errorf("%s TRIGGER changes the database", prev)
+			if mssqlPairs[prev][w] {
+				return "", fmt.Errorf("%s %s changes the database or the session", prev, w)
 			}
-			if w == "NEXT" || w == "ENABLE" || w == "DISABLE" {
+			if w == "NEXT" || mssqlPairs[w] != nil {
 				cur = w
 			}
 		}
