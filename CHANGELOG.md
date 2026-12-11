@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.35 — 2026-12-11
+
+**`doctor` warns of a SQL Server login that can write; CI runs SQL Server; docs.** SQL Server has no read-only session, so "the server never writes" there rests on the login.
+
+- **`code(doctor)`.** With a `sqlserver://` URL it asks `HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', p)` for INSERT, UPDATE, DELETE, ALTER and EXECUTE; if any is 1 the `WEBSCOPE_DB_URL` line says `the login can write (…)` and `Next:` asks for a login with only `db_datareader`. It informs and does not block; the other engines print as before.
+- **CI.** Job `sqlserver` (`mcr.microsoft.com/mssql/server:2022-latest`, a password of its own) runs `TestSQLServer*` in `internal/db` and `internal/code` and fails if any test reports `--- SKIP`.
+- **Docs.** README and `docs/reference.md` name SQL Server, the URL, the `db_datareader` login and why.
+- Checked: `TestSQLServerDoctorWarnsOfALoginThatCanWrite` (warns with an admin login, silent with a `db_datareader` one, no password in the answer) against SQL Server 2022. Not checked: the CI job itself (it runs on push).
+
 ## 0.7.34 — 2026-12-11
 
 **`query`, `check` and `code` read a SQL Server.** `sqlserver://user:password@host:1433?database=db` (also `mssql://`) opens with go-mssqldb v1.12.0. MySQL, SQLite and PostgreSQL print exactly as before.

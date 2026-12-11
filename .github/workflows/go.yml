@@ -46,3 +46,25 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -race -count=1 -run 'TestPostgres' -v ./internal/db
+
+  # SQL Server runs only on Linux runners, so it gets its own job; the tests skip without WEBSCOPE_TEST_MSSQL and a skip here is a failure.
+  sqlserver:
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Ci_Mssql_Only_7x
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Ci_Mssql_Only_7x -Q 'SELECT 1'" --health-interval 10s --health-timeout 5s --health-retries 12 --health-start-period 20s
+    env:
+      WEBSCOPE_TEST_MSSQL: sqlserver://sa:Ci_Mssql_Only_7x@localhost:1433?database=master
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race -count=1 -run 'TestSQLServer' -v ./internal/db ./internal/code 2>&1 | tee out.txt; test ${PIPESTATUS[0]} -eq 0
+      - run: "! grep -q -- '--- SKIP' out.txt"
