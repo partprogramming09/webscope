@@ -215,12 +215,21 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 			return "", fmt.Errorf("no backend file uses the table %s", table)
 		}
 		files = used
+		back := c.stack().Back
 		m := strings.Join(models, ", ")
-		if m == "" {
-			m = "(no model; DB::table)"
+		if isNodeBack(back) {
+			if m == "" {
+				m = "(no model found; files that name the table)"
+			}
+			fmt.Fprintf(&b, "model: %s · %d files use the table\n", m, len(used))
+			fmt.Fprintf(&b, "NOTE: only the files that name the table were searched; column_only searches the whole backend (more noise)\n")
+		} else {
+			if m == "" {
+				m = "(no model; DB::table)"
+			}
+			fmt.Fprintf(&b, "model: %s · %d files use the table\n", m, len(used))
+			fmt.Fprintf(&b, "NOTE: only the files that name the table or the model, and the Resources of their module, were searched; another file that reads $this->COLUMN may not name them: column_only searches the whole backend (more noise)\n")
 		}
-		fmt.Fprintf(&b, "model: %s · %d files use the table\n", m, len(used))
-		fmt.Fprintf(&b, "NOTE: only the files that name the table or the model, and the Resources of their module, were searched; another file that reads $this->COLUMN may not name them: column_only searches the whole backend (more noise)\n")
 	}
 	if len([]rune(col)) < 4 {
 		fmt.Fprintf(&b, "NOTE: '%s' is short; expect noise\n", col)

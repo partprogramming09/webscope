@@ -2,7 +2,6 @@ package code
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 )
@@ -13,9 +12,10 @@ type ruleReader interface {
 }
 
 var (
-	nestBodyParamRe   = regexp.MustCompile(`@Body\([^)]*\)\s+\w+\s*:\s*([A-Z]\w*)`)
-	tsClassRe         = regexp.MustCompile(`\bclass\s+(\w+)\b`)
+	nestBodyDecRe     = regexp.MustCompile(`@Body\(`)
+	nestBodyTypeRe    = regexp.MustCompile(`^\s*[A-Za-z_$][\w$]*\s*:\s*([A-Z]\w*)`)
 	tsPropRe          = regexp.MustCompile(`^\s*(?:readonly\s+)?([A-Za-z_$][\w$]*)(\?)?\s*:\s*([^;=]+)`)
+	tsInlineDecRe     = regexp.MustCompile(`^@[A-Za-z_$][\w$]*`)
 	expressValidateRe = regexp.MustCompile(`(?:^|[^.\w])validate\w*\(\s*([A-Za-z_$][\w$]*)`)
 	zodParseRe        = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.(?:safeParse|parse)\(\s*req\.body\b`)
 	zodKeyRe          = regexp.MustCompile(`^\s*['"]?([A-Za-z_$][\w$]*)['"]?\s*:\s*(.*)$`)
@@ -24,15 +24,14 @@ var (
 )
 
 // findImportedSymbol locates symbol in file or its direct imports within realRoot.
-// found=false with importedOutside=true means an import existed but resolved outside realRoot.
 func findImportedSymbol(realRoot, file, text, sym string) (targetFile, targetText string, found bool) {
 	if regexp.MustCompile(`\b(?:class|const|let|var)\s+` + regexp.QuoteMeta(sym) + `\b`).MatchString(text) {
 		return file, text, true
 	}
 	imps := nodeImports(realRoot, file, text)
 	if f := imps[sym]; f != "" {
-		if raw, err := os.ReadFile(f); err == nil {
-			return f, string(raw), true
+		if src, ok := readNodeFile(f); ok {
+			return f, src, true
 		}
 	}
 	return "", "", false
@@ -58,28 +57,63 @@ func braceBlock(text string, openIdx int) (body string, startLine int, ok bool) 
 	return "", 0, false
 }
 
+// nestMethodSignature returns the text from the route decorator line up to (not including) the method's opening '{'.
+func nestMethodSignature(lines []string, startIdx int) string {
+	var b strings.Builder
+	seenMethod := false
+	for i := startIdx; i < len(lines) && i < startIdx+15; i++ {
+		line := lines[i]
+		trimmed := strings.TrimSpace(line)
+		if i > startIdx && seenMethod && strings.HasPrefix(trimmed, "@") {
+			break
+		}
+		if trimmed != "" && !strings.HasPrefix(trimmed, "@") && !strings.HasPrefix(trimmed, "//") {
+			seenMethod = true
+		}
+		if seenMethod {
+			if idx := strings.IndexByte(line, '{'); idx >= 0 {
+				b.WriteString(line[:idx])
+				break
+			}
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// extractNestBodyDTO finds the DTO class name after @Body(...) in a method signature, handling nested parens.
+func extractNestBodyDTO(sig string) string {
+	for _, loc := range nestBodyDecRe.FindAllStringIndex(sig, -1) {
+		_, endIdx, ok := parenBlock(sig, loc[1]-1)
+		if !ok {
+			continue
+		}
+		if tm := nestBodyTypeRe.FindStringSubmatch(sig[endIdx:]); tm != nil {
+			return tm[1]
+		}
+	}
+	return ""
+}
+
 func (nestBack) Rules(root string, r backRoute) (ruleSet, string, string, string, error) {
 	file, lnStr, handler := splitNodeAction(r.action)
 	loc := file + ":" + lnStr
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		return ruleSet{}, handler, loc, "", err
+	text, ok := readNodeFile(file)
+	if !ok {
+		return ruleSet{literal: true}, handler, loc, "controller file could not be read", nil
 	}
-	text := string(raw)
 	lines := strings.Split(text, "\n")
 	ln := 0
 	fmt.Sscanf(lnStr, "%d", &ln)
 	if ln < 1 || ln > len(lines) {
 		return ruleSet{literal: true}, handler, loc, "method line not found", nil
 	}
-	// Scan method signature (up to 8 lines after decorator) for @Body() dto: XDto.
-	end := min(len(lines), ln+8)
-	sig := strings.Join(lines[ln-1:end], "\n")
-	m := nestBodyParamRe.FindStringSubmatch(sig)
-	if m == nil {
+	sig := nestMethodSignature(lines, ln-1)
+	dtoName := extractNestBodyDTO(sig)
+	if dtoName == "" {
 		return ruleSet{literal: true}, handler, loc, "no @Body() DTO in the method", nil
 	}
-	dtoName := m[1]
 	dtoFile, dtoText, ok := findImportedSymbol(root, file, text, dtoName)
 	if !ok {
 		return ruleSet{source: dtoName, file: "", literal: true}, handler, loc, "", nil
@@ -87,12 +121,39 @@ func (nestBack) Rules(root string, r backRoute) (ruleSet, string, string, string
 	return parseNestDTO(dtoName, dtoFile, dtoText), handler, loc, "", nil
 }
 
+// peelInlineDecorators strips leading @Decorator(...) tokens from a DTO property line and reports if @IsOptional was seen.
+func peelInlineDecorators(line string) (rest string, hasOptional bool) {
+	s := strings.TrimSpace(line)
+	for strings.HasPrefix(s, "@") {
+		m := tsInlineDecRe.FindStringIndex(s)
+		if m == nil {
+			break
+		}
+		if s[m[0]:m[1]] == "@IsOptional" {
+			hasOptional = true
+		}
+		s = strings.TrimSpace(s[m[1]:])
+		if strings.HasPrefix(s, "(") {
+			if _, endIdx, ok := parenBlock(s, 0); ok {
+				s = strings.TrimSpace(s[endIdx:])
+			} else {
+				break
+			}
+		}
+	}
+	return s, hasOptional
+}
+
 func parseNestDTO(name, file, text string) ruleSet {
 	rs := ruleSet{source: name, file: file, literal: true}
-	re := regexp.MustCompile(`\bclass\s+` + regexp.QuoteMeta(name) + `\b[^{]*\{`)
-	loc := re.FindStringIndex(text)
+	re := regexp.MustCompile(`\bclass\s+` + regexp.QuoteMeta(name) + `\b([^{]*)\{`)
+	loc := re.FindStringSubmatchIndex(text)
 	if loc == nil {
 		return rs
+	}
+	header := text[loc[2]:loc[3]]
+	if strings.Contains(header, "extends") {
+		rs.literal = false
 	}
 	body, startLine, ok := braceBlock(text, loc[1]-1)
 	if !ok {
@@ -103,11 +164,13 @@ func parseNestDTO(name, file, text string) ruleSet {
 	for i, line := range strings.Split(body, "\n") {
 		t := strings.TrimSpace(line)
 		if depth == 0 {
-			if strings.Contains(t, "@IsOptional(") {
+			rest, inlineOpt := peelInlineDecorators(t)
+			if inlineOpt {
 				optional = true
-			} else if t == "" || strings.HasPrefix(t, "//") || strings.HasPrefix(t, "@") {
-				// keep decorator state across stacked decorators
-			} else if pm := tsPropRe.FindStringSubmatch(line); pm != nil && !strings.HasPrefix(t, "constructor") {
+			}
+			if rest == "" || strings.HasPrefix(rest, "//") {
+				// keep decorator state across stacked decorators and blank/comment lines
+			} else if pm := tsPropRe.FindStringSubmatch(rest); pm != nil && !strings.HasPrefix(rest, "constructor") {
 				req := !optional && pm[2] == ""
 				null := strings.Contains(pm[3], "null")
 				rs.rules = append(rs.rules, rule{name: pm[1], required: req, nullable: null, line: startLine + i})
@@ -124,11 +187,10 @@ func parseNestDTO(name, file, text string) ruleSet {
 func (expressBack) Rules(root string, r backRoute) (ruleSet, string, string, string, error) {
 	file, lnStr, handler := splitNodeAction(r.action)
 	loc := file + ":" + lnStr
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		return ruleSet{}, handler, loc, "", err
+	text, ok := readNodeFile(file)
+	if !ok {
+		return ruleSet{literal: true}, handler, loc, "route file could not be read", nil
 	}
-	text := string(raw)
 	lines := strings.Split(text, "\n")
 	ln := 0
 	fmt.Sscanf(lnStr, "%d", &ln)
@@ -145,14 +207,14 @@ func (expressBack) Rules(root string, r backRoute) (ruleSet, string, string, str
 	searchFiles := []struct{ f, t string }{{file, text}}
 	if obj, _, ok := strings.Cut(handler, "."); ok {
 		if hf := nodeImports(root, file, text)[obj]; hf != "" {
-			if hraw, err := os.ReadFile(hf); err == nil {
-				searchFiles = append(searchFiles, struct{ f, t string }{hf, string(hraw)})
+			if hsrc, ok := readNodeFile(hf); ok {
+				searchFiles = append(searchFiles, struct{ f, t string }{hf, hsrc})
 			}
 		}
 	} else if handler != "" && handler != "inline" {
 		if hf := nodeImports(root, file, text)[handler]; hf != "" {
-			if hraw, err := os.ReadFile(hf); err == nil {
-				searchFiles = append(searchFiles, struct{ f, t string }{hf, string(hraw)})
+			if hsrc, ok := readNodeFile(hf); ok {
+				searchFiles = append(searchFiles, struct{ f, t string }{hf, hsrc})
 			}
 		}
 	}
@@ -170,6 +232,47 @@ func (expressBack) Rules(root string, r backRoute) (ruleSet, string, string, str
 		}
 	}
 	return ruleSet{literal: true}, handler, loc, "no zod schema found in the route or handler", nil
+}
+
+// stripNestedBlocks replaces the contents of (...) and {...} with empty () / {} so chained method checks only see top-level calls.
+func stripNestedBlocks(expr string) string {
+	var b strings.Builder
+	depth := 0
+	var quote byte
+	for i := 0; i < len(expr); i++ {
+		ch := expr[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(expr) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(', '{':
+			if depth == 0 {
+				b.WriteByte(ch)
+			}
+			depth++
+		case ')', '}':
+			if depth > 0 {
+				depth--
+			}
+			if depth == 0 {
+				b.WriteByte(ch)
+			}
+		default:
+			if depth == 0 {
+				b.WriteByte(ch)
+			}
+		}
+	}
+	return b.String()
 }
 
 func readZodSchema(root, fromFile, fromText, schemaName string) ruleSet {
@@ -196,7 +299,7 @@ func readZodSchema(root, fromFile, fromText, schemaName string) ruleSet {
 		rs.literal = false
 		return rs
 	}
-	// Check if .extend( / .merge( follows or spread ... is inside.
+	// Check if .extend( / .merge( / .partial() follows or spread ... is inside.
 	endIdx := dm[0] + zl[1] + len(body) + 1
 	tail := ""
 	if endIdx < len(sText) {
@@ -205,17 +308,21 @@ func readZodSchema(root, fromFile, fromText, schemaName string) ruleSet {
 	if strings.Contains(body, "...") || strings.Contains(tail, ".extend(") || strings.Contains(tail, ".merge(") {
 		rs.literal = false
 	}
-	depth := 0
-	for i, line := range strings.Split(body, "\n") {
-		if depth == 0 {
-			if km := zodKeyRe.FindStringSubmatch(line); km != nil {
-				expr := km[2]
-				opt := strings.Contains(expr, ".optional()") || strings.Contains(expr, ".nullish()")
-				null := strings.Contains(expr, ".nullable()") || strings.Contains(expr, ".nullish()")
-				rs.rules = append(rs.rules, rule{name: km[1], required: !opt, nullable: null, line: startLine + i})
-			}
+	isPartial := strings.Contains(tail, ".partial(")
+	offset := 0
+	for _, entry := range splitTopLevel(body) {
+		if idx := strings.Index(body[offset:], entry); idx >= 0 {
+			offset += idx
 		}
-		depth += strings.Count(line, "{") - strings.Count(line, "}")
+		line := startLine + strings.Count(body[:offset], "\n")
+		offset += len(entry)
+		trimmed := strings.TrimSpace(entry)
+		if km := zodKeyRe.FindStringSubmatch(trimmed); km != nil {
+			topExpr := stripNestedBlocks(km[2])
+			opt := isPartial || strings.Contains(topExpr, ".optional()") || strings.Contains(topExpr, ".nullish()") || strings.Contains(topExpr, ".default()")
+			null := strings.Contains(topExpr, ".nullable()") || strings.Contains(topExpr, ".nullish()")
+			rs.rules = append(rs.rules, rule{name: km[1], required: !opt, nullable: null, line: line})
+		}
 	}
 	return rs
 }

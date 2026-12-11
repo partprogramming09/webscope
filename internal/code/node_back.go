@@ -11,6 +11,11 @@ import (
 	"github.com/partprogramming09/webscope/internal/fsx"
 )
 
+const (
+	maxNodeRoutes = 2000 // routes collected per backend walk
+	maxNodeVisits = 4000 // router file visits per backend walk
+)
+
 type expressBack struct{}
 type nestBack struct{}
 
@@ -24,21 +29,52 @@ func (nestBack) Exts() []string    { return []string{".js", ".mjs", ".cjs", ".ts
 func isNodeBack(b Backend) bool { return b.Name() == "express" || b.Name() == "nest" }
 func isNodeSource(f string) bool {
 	b := strings.ToLower(filepath.Base(f))
-	return !strings.HasSuffix(b, ".d.ts") && !strings.Contains(b, ".spec.") && !strings.Contains(b, ".test.")
+	if strings.HasSuffix(b, ".d.ts") || strings.Contains(b, ".spec.") || strings.Contains(b, ".test.") || strings.Contains(b, ".e2e-spec.") {
+		return false
+	}
+	for _, seg := range strings.Split(strings.ToLower(filepath.ToSlash(f)), "/") {
+		if seg == "test" || seg == "tests" || seg == "__tests__" {
+			return false
+		}
+	}
+	return true
+}
+
+// readNodeFile reads path only if it is a regular file within fsx.MaxBytes.
+func readNodeFile(path string) (string, bool) {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > fsx.MaxBytes {
+		return "", false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	return string(raw), true
+}
+
+func stripJSComments(s string) string {
+	s = jsBlockCommentRe.ReplaceAllString(s, " ")
+	return jsLineCommentRe.ReplaceAllString(s, "")
 }
 
 var (
-	nodeImportFromRe   = regexp.MustCompile(`(?m)^\s*import\s+([^;\n]+?)\s+from\s+['"]([^'"]+)['"]`)
+	jsBlockCommentRe   = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	jsLineCommentRe    = regexp.MustCompile(`(?m)//[^\n]*`)
+	nodeImportFromRe   = regexp.MustCompile(`(?m)^\s*import\s+((?:\{[^}]*\}|[^;\n]+?))\s+from\s+['"]([^'"]+)['"]`)
 	nodeRequireRe      = regexp.MustCompile(`(?m)(?:const|let|var)\s+([^=\n]+?)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)`)
-	expressVerbRe      = regexp.MustCompile(`\b(?:app|router|\w+Router)\.(get|post|put|patch|delete)\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `](.*)\)`)
-	expressRouteRe     = regexp.MustCompile(`\b(?:app|router|\w+Router)\.route\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*\)`)
+	expressVerbStartRe = regexp.MustCompile(`\b[A-Za-z_$][\w$]*\.(get|post|put|patch|delete)\(\s*['"` + "`" + `](/[^'"` + "`" + `]*)['"` + "`" + `]`)
+	expressRouteRe     = regexp.MustCompile(`\b[A-Za-z_$][\w$]*\.route\(\s*['"` + "`" + `](/[^'"` + "`" + `]*)['"` + "`" + `]\s*\)`)
 	expressChainRe     = regexp.MustCompile(`\.(get|post|put|patch|delete)\(([^)]*)\)`)
-	expressUseRe       = regexp.MustCompile(`\b(?:app|router|\w+Router)\.use\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*,\s*)?([A-Za-z_$][\w$]*)\s*\)`)
+	expressUseStartRe  = regexp.MustCompile(`\b[A-Za-z_$][\w$]*\.use\(`)
+	jsIdentRe          = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
+	jsQuotedStrRe      = regexp.MustCompile(`^['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]$`)
 	nestGlobalPrefixRe = regexp.MustCompile(`\.setGlobalPrefix\(\s*['"]([^'"]*)['"]`)
-	nestControllerRe   = regexp.MustCompile(`@Controller\(\s*(?:['"]([^'"]*)['"]|\{\s*path\s*:\s*['"]([^'"]*)['"][^}]*\})?\s*\)`)
+	nestControllerRe   = regexp.MustCompile(`@Controller\(`)
 	nestClassRe        = regexp.MustCompile(`\bclass\s+([A-Za-z_$][\w$]*)`)
-	nestMethodDecRe    = regexp.MustCompile(`@(Get|Post|Put|Patch|Delete)\(\s*(?:['"]([^'"]*)['"])?\s*\)`)
+	nestMethodDecRe    = regexp.MustCompile(`@(Get|Post|Put|Patch|Delete|All)\(`)
 	nestMethodNameRe   = regexp.MustCompile(`^\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?([A-Za-z_$][\w$]*)\s*\(`)
+	nestObjPathRe      = regexp.MustCompile(`\bpath\s*:\s*(?:['"]([^'"]*)['"]|\[([^\]]*)\])`)
 	prismaModelBlockRe = regexp.MustCompile(`(?s)model\s+(\w+)\s*\{([^}]*)\}`)
 	prismaMapRe        = regexp.MustCompile(`@@map\(\s*['"]([^'"]+)['"]\s*\)`)
 	prismaCallRe       = regexp.MustCompile(`\bprisma\.([A-Za-z_$][\w$]*)\.`)
@@ -136,11 +172,90 @@ func joinPrefix(a, b string) string {
 	return strings.Trim(strings.Trim(a, "/")+"/"+strings.Trim(b, "/"), "/")
 }
 
+// parenBlock returns the substring inside the matching ( ... ) starting at openIdx, plus the index after ')'.
+func parenBlock(text string, openIdx int) (string, int, bool) {
+	if openIdx < 0 || openIdx >= len(text) || text[openIdx] != '(' {
+		return "", 0, false
+	}
+	depth := 0
+	var quote byte
+	for i := openIdx; i < len(text); i++ {
+		ch := text[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(text) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return text[openIdx+1 : i], i + 1, true
+			}
+		}
+	}
+	return "", 0, false
+}
+
+// splitTopLevel splits s on commas at nesting depth 0, respecting quotes and (), {}, [].
+func splitTopLevel(s string) []string {
+	var parts []string
+	start, depth := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(', '{', '[':
+			depth++
+		case ')', '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	if rest := s[start:]; strings.TrimSpace(rest) != "" {
+		parts = append(parts, rest)
+	}
+	return parts
+}
+
 func (expressBack) Routes(files []string, _ fsx.Lines) []backRoute {
-	return expressRoutes(commonRealRoot(files), files)
+	routes, _ := expressRoutesCapped(commonRealRoot(files), files)
+	return routes
 }
 
 func expressRoutes(realRoot string, files []string) []backRoute {
+	routes, _ := expressRoutesCapped(realRoot, files)
+	return routes
+}
+
+func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 	files = slices.Clone(files)
 	slices.Sort(files)
 	texts := map[string]string{}
@@ -150,35 +265,78 @@ func expressRoutes(realRoot string, files []string) []backRoute {
 		if !isNodeSource(f) {
 			continue
 		}
-		raw, err := os.ReadFile(f)
-		if err != nil {
+		src, ok := readNodeFile(f)
+		if !ok {
 			continue
 		}
-		texts[f] = string(raw)
-		imp := nodeImports(realRoot, f, texts[f])
-		for _, m := range expressUseRe.FindAllStringSubmatch(texts[f], -1) {
-			if target := imp[m[2]]; target != "" {
-				mounts[f] = append(mounts[f], mount{m[1], target})
+		texts[f] = src
+		imp := nodeImports(realRoot, f, src)
+		for _, loc := range expressUseStartRe.FindAllStringIndex(src, -1) {
+			argsBody, _, ok := parenBlock(src, loc[1]-1)
+			if !ok {
+				continue
+			}
+			parts := splitTopLevel(argsBody)
+			if len(parts) == 0 {
+				continue
+			}
+			prefix := ""
+			if m := jsQuotedStrRe.FindStringSubmatch(strings.TrimSpace(parts[0])); m != nil {
+				prefix = m[1]
+				parts = parts[1:]
+			}
+			if len(parts) == 0 {
+				continue
+			}
+			last := strings.TrimSpace(parts[len(parts)-1])
+			if !jsIdentRe.MatchString(last) {
+				continue
+			}
+			if target := imp[last]; target != "" {
+				mounts[f] = append(mounts[f], mount{prefix, target})
 				mounted[target] = true
 			}
 		}
 	}
 	var routes []backRoute
+	visited := map[string]bool{}
+	visits, capped := 0, false
+	addRoute := func(r backRoute) bool {
+		if len(routes) >= maxNodeRoutes {
+			capped = true
+			return false
+		}
+		routes = append(routes, r)
+		return true
+	}
 	var walk func(f, prefix string, seen map[string]bool)
 	walk = func(f, prefix string, seen map[string]bool) {
+		if capped {
+			return
+		}
 		text, ok := texts[f]
 		if !ok || seen[f] {
 			return
 		}
+		visits++
+		if visits > maxNodeVisits {
+			capped = true
+			return
+		}
+		visited[f] = true
 		seen[f] = true
 		defer delete(seen, f)
+
+		// 1) router.route('/path').get(...).post(...)
 		routePath := ""
 		for i, line := range strings.Split(text, "\n") {
 			if rm := expressRouteRe.FindStringSubmatch(line); rm != nil {
 				routePath = rm[1]
 				rest := line[strings.Index(line, rm[0])+len(rm[0]):]
 				for _, cm := range expressChainRe.FindAllStringSubmatch(rest, -1) {
-					routes = append(routes, backRoute{strings.ToUpper(cm[1]), genericURI(prefix, routePath), fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))})
+					if !addRoute(backRoute{strings.ToUpper(cm[1]), genericURI(prefix, routePath), fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))}) {
+						return
+					}
 				}
 				if strings.Contains(rest, ";") {
 					routePath = ""
@@ -188,7 +346,9 @@ func expressRoutes(realRoot string, files []string) []backRoute {
 			if routePath != "" {
 				if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, ".") {
 					for _, cm := range expressChainRe.FindAllStringSubmatch(trimmed, -1) {
-						routes = append(routes, backRoute{strings.ToUpper(cm[1]), genericURI(prefix, routePath), fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))})
+						if !addRoute(backRoute{strings.ToUpper(cm[1]), genericURI(prefix, routePath), fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))}) {
+							return
+						}
 					}
 					if strings.Contains(trimmed, ";") {
 						routePath = ""
@@ -197,20 +357,103 @@ func expressRoutes(realRoot string, files []string) []backRoute {
 				}
 				routePath = ""
 			}
-			if m := expressVerbRe.FindStringSubmatch(line); m != nil {
-				routes = append(routes, backRoute{strings.ToUpper(m[1]), genericURI(prefix, m[2]), fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(m[3]))})
+		}
+
+		// 2) Direct verb calls (supports multiline calls and any router identifier, requires leading "/").
+		for _, m := range expressVerbStartRe.FindAllStringSubmatchIndex(text, -1) {
+			openIdx := strings.IndexByte(text[m[0]:m[1]], '(')
+			if openIdx < 0 {
+				continue
+			}
+			argsBody, _, ok := parenBlock(text, m[0]+openIdx)
+			if !ok {
+				continue
+			}
+			method := strings.ToUpper(text[m[2]:m[3]])
+			path := text[m[4]:m[5]]
+			rest := ""
+			if comma := strings.IndexByte(argsBody, ','); comma >= 0 {
+				rest = argsBody[comma+1:]
+			}
+			if !addRoute(backRoute{method, genericURI(prefix, path), fmt.Sprintf("%s:%d %s", f, lineAt(text, m[0]), expressHandler(rest))}) {
+				return
 			}
 		}
+
 		for _, mt := range mounts[f] {
 			walk(mt.target, joinPrefix(prefix, mt.prefix), seen)
+			if capped {
+				return
+			}
 		}
 	}
 	for _, f := range files {
 		if _, ok := texts[f]; ok && !mounted[f] {
 			walk(f, "", map[string]bool{})
+			if capped {
+				break
+			}
 		}
 	}
-	return routes
+	// Pure cycles: walk any remaining unvisited source file with empty prefix.
+	if !capped {
+		for _, f := range files {
+			if _, ok := texts[f]; ok && !visited[f] {
+				walk(f, "", map[string]bool{})
+				if capped {
+					break
+				}
+			}
+		}
+	}
+	return routes, capped
+}
+
+func parseNestStringList(raw string) ([]string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{""}, true
+	}
+	if m := jsQuotedStrRe.FindStringSubmatch(raw); m != nil {
+		return []string{m[1]}, true
+	}
+	if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+		var out []string
+		for _, p := range splitTopLevel(raw[1 : len(raw)-1]) {
+			m := jsQuotedStrRe.FindStringSubmatch(strings.TrimSpace(p))
+			if m == nil {
+				return nil, false
+			}
+			out = append(out, m[1])
+		}
+		if len(out) > 0 {
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+func parseNestControllerArg(arg string) (prefixes []string, literal bool) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		return []string{""}, true
+	}
+	if list, ok := parseNestStringList(arg); ok {
+		return list, true
+	}
+	if strings.HasPrefix(arg, "{") && strings.HasSuffix(arg, "}") {
+		if m := nestObjPathRe.FindStringSubmatch(arg); m != nil {
+			if m[2] != "" {
+				if list, ok := parseNestStringList("[" + m[2] + "]"); ok {
+					return list, true
+				}
+				return []string{"{}"}, false
+			}
+			return []string{m[1]}, true
+		}
+		return []string{""}, true
+	}
+	return []string{"{}"}, false
 }
 
 func (nestBack) Routes(files []string, _ fsx.Lines) []backRoute {
@@ -221,10 +464,10 @@ func (nestBack) Routes(files []string, _ fsx.Lines) []backRoute {
 		if !isNodeSource(f) {
 			continue
 		}
-		if raw, err := os.ReadFile(f); err == nil {
-			texts[f] = string(raw)
+		if src, ok := readNodeFile(f); ok {
+			texts[f] = src
 			if globalPrefix == "" {
-				if m := nestGlobalPrefixRe.FindStringSubmatch(texts[f]); m != nil {
+				if m := nestGlobalPrefixRe.FindStringSubmatch(stripJSComments(src)); m != nil {
 					globalPrefix = m[1]
 				}
 			}
@@ -236,19 +479,51 @@ func (nestBack) Routes(files []string, _ fsx.Lines) []backRoute {
 		if !ok {
 			continue
 		}
-		cm := nestControllerRe.FindStringSubmatch(text)
-		if cm == nil {
+		if !nestControllerRe.MatchString(text) {
 			continue
 		}
-		ctrlPrefix, clsName := joinPrefix(globalPrefix, cm[1]+cm[2]), "Controller"
-		if cl := nestClassRe.FindStringSubmatch(text); cl != nil {
-			clsName = cl[1]
-		}
 		lines := strings.Split(text, "\n")
+		var ctrlPrefixes []string
+		ctrlLiteral := true
+		clsName := "Controller"
+		inCtrl := false
 		for i, line := range lines {
-			dm := nestMethodDecRe.FindStringSubmatch(line)
+			if cm := nestControllerRe.FindStringIndex(line); cm != nil {
+				arg, _, ok := parenBlock(line, cm[1]-1)
+				if !ok {
+					arg = ""
+				}
+				ctrlPrefixes, ctrlLiteral = parseNestControllerArg(arg)
+				clsName = "Controller"
+				inCtrl = true
+				// Look ahead for the class name of this controller.
+				for j := i; j < len(lines) && j <= i+8; j++ {
+					if cl := nestClassRe.FindStringSubmatch(lines[j]); cl != nil {
+						clsName = cl[1]
+						break
+					}
+				}
+				continue
+			}
+			if !inCtrl {
+				continue
+			}
+			if cl := nestClassRe.FindStringSubmatch(line); cl != nil {
+				clsName = cl[1]
+				continue
+			}
+			dm := nestMethodDecRe.FindStringSubmatchIndex(line)
 			if dm == nil {
 				continue
+			}
+			method := strings.ToUpper(line[dm[2]:dm[3]])
+			arg, _, ok := parenBlock(line, dm[1]-1)
+			if !ok {
+				arg = ""
+			}
+			subPaths, _ := parseNestStringList(arg)
+			if len(subPaths) == 0 {
+				subPaths = []string{""}
 			}
 			handler := clsName
 			for j := i + 1; j < len(lines) && j <= i+6; j++ {
@@ -260,7 +535,15 @@ func (nestBack) Routes(files []string, _ fsx.Lines) []backRoute {
 				}
 				break
 			}
-			routes = append(routes, backRoute{strings.ToUpper(dm[1]), genericURI(ctrlPrefix, dm[2]), fmt.Sprintf("%s:%d %s", f, i+1, handler)})
+			if !ctrlLiteral {
+				handler += " (prefix not literal)"
+			}
+			for _, cp := range ctrlPrefixes {
+				prefix := joinPrefix(globalPrefix, cp)
+				for _, sp := range subPaths {
+					routes = append(routes, backRoute{method, genericURI(prefix, sp), fmt.Sprintf("%s:%d %s", f, i+1, handler)})
+				}
+			}
 		}
 	}
 	return routes
@@ -270,8 +553,8 @@ func prismaMaps(realRoot string) map[string]string {
 	out := map[string]string{}
 	files, _, _ := fsx.WalkFiles(realRoot, func(n string) bool { return n == "schema.prisma" })
 	for _, f := range files {
-		if raw, err := os.ReadFile(f); err == nil {
-			for _, m := range prismaModelBlockRe.FindAllStringSubmatch(string(raw), -1) {
+		if raw, ok := readNodeFile(f); ok {
+			for _, m := range prismaModelBlockRe.FindAllStringSubmatch(raw, -1) {
 				if mm := prismaMapRe.FindStringSubmatch(m[2]); mm != nil {
 					out[strings.ToLower(m[1])] = mm[1]
 				}
@@ -282,12 +565,12 @@ func prismaMaps(realRoot string) map[string]string {
 }
 
 func nodeTables(realRoot, file string, pmap map[string]string) []string {
-	raw, err := os.ReadFile(file)
-	if err != nil {
+	raw, ok := readNodeFile(file)
+	if !ok {
 		return nil
 	}
 	scanFiles, seen := []string{file}, map[string]bool{file: true}
-	for _, target := range nodeImports(realRoot, file, string(raw)) {
+	for _, target := range nodeImports(realRoot, file, raw) {
 		if !seen[target] {
 			seen[target] = true
 			scanFiles = append(scanFiles, target)
@@ -315,16 +598,15 @@ func nodeTables(realRoot, file string, pmap map[string]string) []string {
 		}
 	}
 	for _, sf := range scanFiles {
-		if b, err := os.ReadFile(sf); err == nil {
-			s := string(b)
+		if s, ok := readNodeFile(sf); ok {
 			scan(s)
 			if sf != file {
 				subImps := nodeImports(realRoot, sf, s)
 				for _, m := range typeormRepoRe.FindAllStringSubmatch(s, -1) {
 					if ent := subImps[m[1]]; ent != "" && !seen[ent] {
 						seen[ent] = true
-						if eb, err := os.ReadFile(ent); err == nil {
-							scan(string(eb))
+						if eb, ok := readNodeFile(ent); ok {
+							scan(eb)
 						}
 					}
 				}
@@ -357,9 +639,12 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 	if err != nil {
 		return "", err
 	}
-	routes := st.Back.Routes(files, fsx.Lines{})
+	var routes []backRoute
+	capped := false
 	if st.Back.Name() == "express" {
-		routes = expressRoutes(root, files)
+		routes, capped = expressRoutesCapped(root, files)
+	} else {
+		routes = st.Back.Routes(files, fsx.Lines{})
 	}
 	mods, names := map[string]*frontModule{}, []string(nil)
 	if !noFront {
@@ -378,6 +663,9 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 	}
 	pmap, tableCache := prismaMaps(root), map[string][]string{}
 	out := []string{fmt.Sprintf("Backend of «%s»: routes found in the backend (%s adapter). Next: read the file at the line.", echo(query), st.Back.Name())}
+	if capped {
+		out = append(out, fmt.Sprintf("route walk stopped at %d routes", len(routes)))
+	}
 	if noFront {
 		out = append(out, "WEBSCOPE_FRONT is not set: the answer has backend routes only, with no front calls")
 	}
