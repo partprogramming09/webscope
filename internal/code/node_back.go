@@ -30,7 +30,7 @@ func isNodeSource(f string) bool {
 var (
 	nodeImportFromRe   = regexp.MustCompile(`(?m)^\s*import\s+([^;\n]+?)\s+from\s+['"]([^'"]+)['"]`)
 	nodeRequireRe      = regexp.MustCompile(`(?m)(?:const|let|var)\s+([^=\n]+?)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)`)
-	expressVerbRe      = regexp.MustCompile(`\b(?:app|router|\w+Router)\.(get|post|put|patch|delete)\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]([^)]*)\)`)
+	expressVerbRe      = regexp.MustCompile(`\b(?:app|router|\w+Router)\.(get|post|put|patch|delete)\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `](.*)\)`)
 	expressRouteRe     = regexp.MustCompile(`\b(?:app|router|\w+Router)\.route\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*\)`)
 	expressChainRe     = regexp.MustCompile(`\.(get|post|put|patch|delete)\(([^)]*)\)`)
 	expressUseRe       = regexp.MustCompile(`\b(?:app|router|\w+Router)\.use\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*,\s*)?([A-Za-z_$][\w$]*)\s*\)`)
@@ -119,13 +119,15 @@ func nodeImports(realRoot, file, text string) map[string]string {
 }
 
 func expressHandler(rest string) string {
-	if strings.Contains(rest, "=>") || strings.Contains(rest, "(") || strings.Contains(rest, "function") {
-		return "inline"
-	}
 	for parts := strings.Split(rest, ","); len(parts) > 0; parts = parts[:len(parts)-1] {
-		if p := strings.TrimSpace(parts[len(parts)-1]); p != "" {
-			return p
+		p := strings.TrimSpace(parts[len(parts)-1])
+		if p == "" {
+			continue
 		}
+		if strings.ContainsAny(p, "()={}> ") || strings.HasPrefix(p, "function") {
+			return "inline"
+		}
+		return p
 	}
 	return "inline"
 }

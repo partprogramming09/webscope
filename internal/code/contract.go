@@ -28,32 +28,56 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 	if c.Backend == "" {
 		return "", errors.New("WEBSCOPE_BACKEND is not set")
 	}
-	files, root, err := fsx.PHPFiles(c.Backend)
+	back := c.stack().Back
+	rr, isNodeReader := back.(ruleReader)
+	var files []string
+	var root string
+	var err error
+	if isNodeReader {
+		files, root, err = fsx.SourceFiles(c.Backend, back.Exts())
+	} else {
+		files, root, err = fsx.PHPFiles(c.Backend)
+	}
 	if err != nil {
 		return "", err
 	}
-	back := c.stack().Back
 	routes := back.Routes(files, fsx.Lines{})
+	if back.Name() == "express" {
+		routes = expressRoutes(root, files)
+	}
 	route, ok := pickRoute(routes, method, path)
 	if !ok {
 		return "", fmt.Errorf("no route %s %s in the %s of the backend; map_back {query: %q} lists the routes near it", method, echo(path), routeFiles(back), path)
 	}
-	cls, fn, _ := strings.Cut(route.action, "@")
-	short := cls[strings.LastIndex(cls, `\`)+1:]
-	out := []string{fmt.Sprintf("contract %s %s -> %s@%s", route.method, route.uri, short, fn)}
-	ctl := fileOf(root, cls)
-	if ctl == "" {
-		out[0] += "  (controller file not found)"
-		return strings.Join(out, "\n"), nil
-	}
-	out[0] += fmt.Sprintf("  %s:%d", relTo(root, ctl), functionLine(ctl, fn))
-	rs, err := rulesFor(root, ctl, fn)
-	if err != nil {
-		return "", err
+	var out []string
+	var rs ruleSet
+	noneWhy := "no FormRequest or validate in the method"
+	if isNodeReader {
+		var label, fileLoc string
+		rs, label, fileLoc, noneWhy, err = rr.Rules(root, route)
+		if err != nil {
+			return "", err
+		}
+		f, ln := splitWhere(fileLoc)
+		out = []string{fmt.Sprintf("contract %s %s -> %s  %s:%d", route.method, route.uri, label, relTo(root, f), ln)}
+	} else {
+		cls, fn, _ := strings.Cut(route.action, "@")
+		short := cls[strings.LastIndex(cls, `\`)+1:]
+		out = []string{fmt.Sprintf("contract %s %s -> %s@%s", route.method, route.uri, short, fn)}
+		ctl := fileOf(root, cls)
+		if ctl == "" {
+			out[0] += "  (controller file not found)"
+			return strings.Join(out, "\n"), nil
+		}
+		out[0] += fmt.Sprintf("  %s:%d", relTo(root, ctl), functionLine(ctl, fn))
+		rs, err = rulesFor(root, ctl, fn)
+		if err != nil {
+			return "", err
+		}
 	}
 	switch {
 	case rs.source == "":
-		out = append(out, "rules: none (no FormRequest or validate in the method)")
+		out = append(out, "rules: none ("+noneWhy+")")
 	case rs.file == "":
 		out = append(out, fmt.Sprintf("rules %s (file not found: its use line or namespace leads to no file under the backend; the rules are unknown)", rs.source))
 	default:

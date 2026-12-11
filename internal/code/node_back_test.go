@@ -150,3 +150,131 @@ func TestNodeConsumersDotColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeContract(t *testing.T) {
+	cases := []struct {
+		name     string
+		files    map[string]string
+		endpoint string
+		want     []string
+	}{
+		{
+			name:     "nest dto fixture",
+			endpoint: "POST /api/orders",
+			want:     []string{"contract POST orders -> OrdersController.create", "rules CreateOrderDto", "3 keys, 2 required"},
+		},
+		{
+			name: "express zod validate middleware",
+			files: map[string]string{
+				"package.json":  `{"dependencies":{"express":"4","zod":"3"}}`,
+				"src/schema.ts": "export const OrderSchema = z.object({\n  customer_id: z.string(),\n  status: z.string().nullable(),\n  notes: z.string().optional(),\n  tag: z.string().nullish(),\n});\n",
+				"src/app.ts":    "import { OrderSchema } from './schema';\napp.post('/api/orders', validate(OrderSchema), createOrder);\n",
+			},
+			endpoint: "POST /api/orders",
+			want:     []string{"contract POST orders -> createOrder", "rules OrderSchema", "4 keys, 2 required"},
+		},
+		{
+			name: "express zod parse in handler",
+			files: map[string]string{
+				"package.json": `{"dependencies":{"express":"4","zod":"3"}}`,
+				"src/app.js":   "const ctrl = require('./ctrl');\napp.post('/api/orders', ctrl.create);\n",
+				"src/ctrl.js":  "const CreateSchema = z.object({\n  total: z.number(),\n});\nexports.create = (req) => CreateSchema.safeParse(req.body);\n",
+			},
+			endpoint: "POST /api/orders",
+			want:     []string{"rules CreateSchema", "1 keys, 1 required"},
+		},
+		{
+			name: "express zod extend is non-literal",
+			files: map[string]string{
+				"package.json": `{"dependencies":{"express":"4","zod":"3"}}`,
+				"src/app.ts":   "const ExtSchema = z.object({\n  id: z.string(),\n}).extend({ extra: z.string() });\napp.post('/api/orders', validate(ExtSchema), h);\n",
+			},
+			endpoint: "POST /api/orders",
+			want:     []string{"rules ExtSchema", "incomplete:"},
+		},
+		{
+			name: "express joi reports none with cause",
+			files: map[string]string{
+				"package.json": `{"dependencies":{"express":"4","joi":"17"}}`,
+				"src/app.js":   "const s = Joi.object({ a: Joi.string() });\napp.post('/api/orders', (req) => s.validate(req.body));\n",
+			},
+			endpoint: "POST /api/orders",
+			want:     []string{"rules: none (Joi schema is not read (zod only))"},
+		},
+		{
+			name: "express-validator reports none with cause",
+			files: map[string]string{
+				"package.json": `{"dependencies":{"express":"4","express-validator":"7"}}`,
+				"src/app.js":   "const { validationResult } = require('express-validator');\napp.post('/api/orders', (req) => validationResult(req));\n",
+			},
+			endpoint: "POST /api/orders",
+			want:     []string{"rules: none (express-validator middleware is not read (zod only))"},
+		},
+		{
+			name: "nest missing dto",
+			files: map[string]string{
+				"package.json":     `{"dependencies":{"@nestjs/core":"10"}}`,
+				"src/orders.ct.ts": "import { GhostDto } from './ghost.dto';\n@Controller('orders')\nexport class C {\n  @Post()\n  add(@Body() dto: GhostDto) {}\n}\n",
+			},
+			endpoint: "POST /api/orders",
+			want:     []string{"rules GhostDto (file not found:"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			back := filepath.Join("testdata", "stacks", "nest")
+			if tc.files != nil {
+				back = genTree(t, tc.files)
+			}
+			out, err := (&Tool{Backend: back}).contract(map[string]any{"endpoint": tc.endpoint})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("missing %q in:\n%s", w, out)
+				}
+			}
+		})
+	}
+
+	t.Run("zod schema imported outside backend is not read", func(t *testing.T) {
+		outer := t.TempDir()
+		if err := os.WriteFile(filepath.Join(outer, "outside.ts"), []byte("export const OutSchema = z.object({ secret: z.string() });\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		back := filepath.Join(outer, "app")
+		if err := os.MkdirAll(back, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(back, "package.json"), []byte(`{"dependencies":{"express":"4","zod":"3"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(back, "app.ts"), []byte("import { OutSchema } from '../outside';\napp.post('/api/orders', validate(OutSchema), h);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := (&Tool{Backend: back}).contract(map[string]any{"endpoint": "POST /api/orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "rules OutSchema (file not found:") || strings.Contains(out, "secret") {
+			t.Errorf("unexpected output:\n%s", out)
+		}
+	})
+}
+
+func TestNodeFlowsAndCases(t *testing.T) {
+	front := filepath.Join("testdata", "stacks", "react")
+	for _, backName := range []string{"express", "nest"} {
+		back := filepath.Join("testdata", "stacks", backName)
+		t.Run(backName, func(t *testing.T) {
+			tool := &Tool{Backend: back, Front: front}
+			if out, err := tool.flows(map[string]any{"module": "orders"}); err != nil && !strings.Contains(err.Error(), "no module") {
+				t.Errorf("flows unexpected err: %v\nout: %s", err, out)
+			}
+			if out, err := tool.cases(map[string]any{"module": "orders"}); err != nil && !strings.Contains(err.Error(), "no module") {
+				t.Errorf("cases unexpected err: %v\nout: %s", err, out)
+			}
+		})
+	}
+}

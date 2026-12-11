@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.37 — 2026-12-11
+
+**`contract`, `flows` and `cases` read Nest DTOs and Express zod schemas.**
+
+- **`contract` dispatch.** Non-Laravel exact backend adapters implement an optional `ruleReader` interface; `contract` lists files with `fsx.SourceFiles(c.Backend, back.Exts())` for them while Laravel stays on `rulesFor`/`fileOf` unchanged.
+- **Nest (`class-validator` DTOs).** Follows `@Body() dto: XDto` to the imported DTO class under `WEBSCOPE_BACKEND` and reads its top-level properties (`@IsOptional()` or `prop?:` → optional, `| null` → nullable, with line numbers).
+- **Express (`zod`).** Reads `validate(XSchema)` on the route or `XSchema.parse(req.body)`/`safeParse(req.body)` in the handler, following local or imported `z.object({ … })` schemas (`.optional()`/`.nullish()` → optional, `.nullable()`/`.nullish()` → nullable; `.extend`/`.merge`/spread → `literal=false`). Joi and `express-validator` report `rules: none` with the cause.
+- Checked: `TestNodeContract`, `TestNodeFlowsAndCases`, `go vet`, `gofmt`, `go test -race`. Not covered: Joi and `express-validator` rules (reported as `rules: none`).
+
 ## 0.7.36 — 2026-12-11
 
 **`express` and `nest` exact backend adapters in `map_back`, `consumers` and `fields`.** Express and NestJS backends no longer fall back to the generic estimate.
