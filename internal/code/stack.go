@@ -62,7 +62,7 @@ func npmDeps(root string) map[string]bool {
 	return deps
 }
 
-// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std, express, nest, vue-modules, vue-std, react, next and nuxt have an
+// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std, express, nest, django, fastapi, vue-modules, vue-std, react, next and nuxt have an
 // exact adapter: the other stacks it knows by name answer through the generic one. Next is checked before React, Nuxt before Vue, and Nest before Express, because a
 // project has the dependencies of both. A folder with no marker gives the zero Found.
 func Detect(root string) Found {
@@ -94,17 +94,26 @@ func Detect(root string) Found {
 	if deps["vue"] {
 		return Found{"vue-std", "vue-std", "package.json vue (no src/modules)"}
 	}
-	if raw, err := os.ReadFile(filepath.Join(root, "pyproject.toml")); err == nil {
-		for _, p := range pyMarkers {
-			if strings.Contains(strings.ToLower(string(raw)), p) {
-				return Found{"generic", p, "pyproject.toml " + p}
+	for _, pyFile := range []string{"pyproject.toml", "requirements.txt"} {
+		if raw, err := os.ReadFile(filepath.Join(root, pyFile)); err == nil {
+			low := strings.ToLower(string(raw))
+			for _, p := range pyMarkers {
+				if strings.Contains(low, p) {
+					if p == "django" || p == "fastapi" {
+						return Found{p, p, pyFile + " " + p}
+					}
+					return Found{"generic", p, pyFile + " " + p}
+				}
 			}
 		}
+	}
+	if has("manage.py") {
+		return Found{"django", "django", "manage.py"}
 	}
 	if csproj, _ := filepath.Glob(filepath.Join(root, "*.csproj")); len(csproj) > 0 {
 		return Found{"generic", "dotnet", "*.csproj"}
 	}
-	for _, m := range []struct{ file, label string }{{"manage.py", "django"}, {"pom.xml", "spring"}, {"build.gradle", "gradle"}, {"composer.json", "php"}} {
+	for _, m := range []struct{ file, label string }{{"pom.xml", "spring"}, {"build.gradle", "gradle"}, {"composer.json", "php"}} {
 		if has(m.file) {
 			return Found{"generic", m.label, m.file}
 		}
@@ -118,7 +127,7 @@ func forced(env string) (back, front, bad string) {
 		return
 	}
 	b, f, _ := strings.Cut(env, "/")
-	if b == "laravel-modules" || b == "laravel-std" || b == "express" || b == "nest" || b == "generic" {
+	if b == "laravel-modules" || b == "laravel-std" || b == "express" || b == "nest" || b == "django" || b == "fastapi" || b == "generic" {
 		back = b
 	}
 	if f == "vue-modules" || f == "vue-std" || f == "react" || f == "next" || f == "nuxt" || f == "generic" {
@@ -156,7 +165,7 @@ func (c *Tool) stack() Stack {
 	fb, ff, bad := forced(os.Getenv("WEBSCOPE_STACK"))
 	s := Stack{}
 	var b, f string
-	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std", "express", "nest")
+	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std", "express", "nest", "django", "fastapi")
 	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std", "react", "next", "nuxt")
 	s.Back, s.Front = Backend(laravelModules{}), Frontend(vueModules{})
 	switch b {
@@ -168,6 +177,10 @@ func (c *Tool) stack() Stack {
 		s.Back = expressBack{}
 	case "nest":
 		s.Back = nestBack{}
+	case "django":
+		s.Back = djangoBack{}
+	case "fastapi":
+		s.Back = fastapiBack{}
 	}
 	switch f {
 	case "generic":
@@ -182,7 +195,7 @@ func (c *Tool) stack() Stack {
 		s.Front = nuxtStd{}
 	}
 	if bad != "" {
-		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|express|nest|generic>/<vue-modules|vue-std|react|next|nuxt|generic>: sides it does not name were detected"
+		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|express|nest|django|fastapi|generic>/<vue-modules|vue-std|react|next|nuxt|generic>: sides it does not name were detected"
 	}
 	return s
 }

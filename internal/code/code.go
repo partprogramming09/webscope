@@ -217,7 +217,7 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 		files = used
 		back := c.stack().Back
 		m := strings.Join(models, ", ")
-		if isNodeBack(back) {
+		if isNodeBack(back) || isPyBack(back) {
 			if m == "" {
 				m = "(no model found; files that name the table)"
 			}
@@ -236,8 +236,11 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 	}
 	q := regexp.QuoteMeta(col)
 	pat := `['"` + "`" + `]` + q + `['"` + "`" + `]|->` + q + `\b`
-	if back := c.stack().Back; !back.Exact() || back.Name() == "express" || back.Name() == "nest" {
+	if back := c.stack().Back; !back.Exact() || isNodeBack(back) || isPyBack(back) {
 		pat += `|\.` + q + `\b`
+		if isPyBack(back) {
+			pat += `|\b` + q + `\s*=`
+		}
 	}
 	hits := fsx.Grep(regexp.MustCompile(pat), files, all)
 	per := map[string][]fsx.Hit{}

@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.38 — 2026-12-11
+
+**`django` and `fastapi` exact backend adapters in `map_back`, `consumers` and `fields`.** Django and FastAPI backends no longer fall back to the generic estimate.
+
+- **Detection and selection (`stack.go`).** `Detect` returns exact adapters `django` (`manage.py` or `django` in `pyproject.toml`/`requirements.txt`) and `fastapi` (`fastapi` in `pyproject.toml`/`requirements.txt`); `WEBSCOPE_STACK` accepts both on the backend side; `flask` remains generic.
+- **`map_back` output.** For `django` and `fastapi`, `map_back` prints the routes without `(estimate)`, names the adapter in the header (`django adapter` / `fastapi adapter`), resolves `include('mod.urls')` and `include_router(..., prefix=...)` prefixes with cycle guard, `EvalSymlinks` containment and route/visit caps (`maxPyRoutes`/`maxPyVisits`), reads DRF `router.register` (`ModelViewSet` and `ReadOnlyModelViewSet`), `@api_view`, class-based view methods, `APIRouter(prefix=...)`, and prints `  tables: …` per route from Django `models.Model` (`<app>_<model>` or `Meta.db_table`), SQLAlchemy `__tablename__` and SQLModel. Output for `laravel-*`, `express`, `nest` and `generic` is unchanged.
+- **`consumers` and `fields`.** Search `.py` (skipping `test_*.py`, `*_test.py`, `tests/`, `migrations/` in route scanning) and match `.column` and `column=` patterns for `django` and `fastapi`.
+- Checked: `TestPyMapBackFixtures`, `TestPyBackEdgeCases`, `TestDetectStack`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.37 — 2026-12-11
 
 **`contract`, `flows` and `cases` read Nest DTOs and Express zod schemas.**

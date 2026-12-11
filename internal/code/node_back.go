@@ -26,7 +26,8 @@ func (nestBack) Name() string      { return "nest" }
 func (nestBack) Exact() bool       { return true }
 func (nestBack) Exts() []string    { return []string{".js", ".mjs", ".cjs", ".ts"} }
 
-func isNodeBack(b Backend) bool { return b.Name() == "express" || b.Name() == "nest" }
+func isNodeBack(b Backend) bool   { return b.Name() == "express" || b.Name() == "nest" }
+func isDirectBack(b Backend) bool { return isNodeBack(b) || isPyBack(b) }
 func isNodeSource(f string) bool {
 	b := strings.ToLower(filepath.Base(f))
 	if strings.HasSuffix(b, ".d.ts") || strings.Contains(b, ".spec.") || strings.Contains(b, ".test.") || strings.Contains(b, ".e2e-spec.") {
@@ -641,9 +642,14 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 	}
 	var routes []backRoute
 	capped := false
-	if st.Back.Name() == "express" {
+	switch st.Back.Name() {
+	case "express":
 		routes, capped = expressRoutesCapped(root, files)
-	} else {
+	case "django":
+		routes, capped = djangoRoutesCapped(root, files)
+	case "fastapi":
+		routes, capped = fastapiRoutesCapped(root, files)
+	default:
 		routes = st.Back.Routes(files, fsx.Lines{})
 	}
 	mods, names := map[string]*frontModule{}, []string(nil)
@@ -661,7 +667,11 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 			calls[method+" "+callKey(url)] = append(calls[method+" "+callKey(url)], filepath.ToSlash(filepath.Join(frontRel, where)))
 		}
 	}
-	pmap, tableCache := prismaMaps(root), map[string][]string{}
+	var pmap map[string]string
+	if isNodeBack(st.Back) {
+		pmap = prismaMaps(root)
+	}
+	tableCache := map[string][]string{}
 	out := []string{fmt.Sprintf("Backend of «%s»: routes found in the backend (%s adapter). Next: read the file at the line.", echo(query), st.Back.Name())}
 	if capped {
 		out = append(out, fmt.Sprintf("route walk stopped at %d routes", len(routes)))
@@ -688,7 +698,11 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 		out = append(out, l)
 		tables, cached := tableCache[file]
 		if !cached {
-			tables = nodeTables(root, file, pmap)
+			if isPyBack(st.Back) {
+				tables = pyTables(root, file)
+			} else {
+				tables = nodeTables(root, file, pmap)
+			}
 			tableCache[file] = tables
 		}
 		if len(tables) > 0 {
