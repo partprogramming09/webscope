@@ -310,16 +310,32 @@ var mssqlWords = map[string]bool{}
 func init() {
 	for _, w := range strings.Fields(`INSERT UPDATE DELETE MERGE EXEC EXECUTE BEGIN COMMIT ROLLBACK SAVE SET USE DECLARE WAITFOR WHILE DBCC KILL BACKUP RESTORE
 		SHUTDOWN RECONFIGURE CHECKPOINT BULK CREATE ALTER DROP TRUNCATE GRANT DENY REVOKE OPENQUERY OPENROWSET OPENDATASOURCE OPENXML READTEXT WRITETEXT
-		UPDATETEXT UPDLOCK XLOCK TABLOCKX TABLOCK HOLDLOCK PAGLOCK INTO`) {
+		UPDATETEXT UPDLOCK XLOCK TABLOCKX TABLOCK HOLDLOCK PAGLOCK SERIALIZABLE REPEATABLEREAD INTO GOTO RECEIVE CONVERSATION SETUSER REVERT RAISERROR`) {
 		mssqlWords[w] = true
 	}
 }
 
-// mssqlCall matches a call to a system procedure family; mssqlFuncs are the names refused when called between brackets or quotes.
+// mssqlCall matches a call to a system procedure family or to a function that reads a log or trace file; mssqlFuncs are the names refused when called between brackets or quotes.
 var (
-	mssqlCall  = regexp.MustCompile(`(?i)\b(?:xp|sp)_\w*\s*\(`)
+	mssqlCall  = regexp.MustCompile(`(?i)\b(?:xp_\w*|sp_\w*|fn_dblog|fn_dump_dblog|fn_trace_gettable|fn_get_audit_file|fn_xe_file_target_read_file)\s*\(`)
 	mssqlFuncs = map[string]bool{"OPENQUERY": true, "OPENROWSET": true, "OPENDATASOURCE": true, "OPENXML": true}
 )
+
+// endings is how T-SQL may read a word: a keyword stuck to a number literal starts a new token where the number ends (1DELETE,
+// 1e0WAITFOR and 0x1TRUNCATE run the verb), so a word that starts with a digit is read as each of its endings; it only refuses more.
+func endings(w string) []string {
+	if w == "" || w[0] < '0' || w[0] > '9' {
+		return []string{w}
+	}
+	out := make([]string, 0, len(w)-1)
+	for i := 1; i < len(w); i++ {
+		out = append(out, w[i:])
+	}
+	if len(out) == 0 {
+		out = append(out, "")
+	}
+	return out
+}
 
 // checkMSSQL is the guard under T-SQL's rules alone: one statement that starts with SELECT or WITH and holds none of the words of mssqlWords
 // outside quotes, no call to xp_* or sp_* and no NEXT VALUE FOR (it advances a sequence). A [name] or "name" is an identifier: [update] is a column.
@@ -343,19 +359,27 @@ func checkMSSQL(stmt string) (string, error) {
 		return "", fmt.Errorf("the statement must start with SELECT or WITH, not %q", first)
 	}
 	prev := ""
-	// T-SQL reads a keyword stuck to a number (1DELETE is 1 then DELETE), so a leading run of digits is cut off the word.
-	for _, w := range strings.FieldsFunc(code, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
-		w = strings.ToUpper(strings.TrimLeft(w, "0123456789"))
-		if mssqlWords[w] {
-			return "", fmt.Errorf("%s is not allowed: T-SQL runs a second statement with no ';', so a write, a lock, a session change or SQL the guard cannot see is refused anywhere", w)
+	for _, word := range strings.FieldsFunc(code, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
+		ws := endings(strings.ToUpper(word))
+		cur := ws[len(ws)-1]
+		for _, w := range ws {
+			if mssqlWords[w] {
+				return "", fmt.Errorf("%s is not allowed: T-SQL runs a second statement with no ';', so a write, a lock, a session change or SQL the guard cannot see is refused anywhere", w)
+			}
+			if prev == "NEXT" && w == "VALUE" {
+				return "", errors.New("NEXT VALUE FOR advances a sequence")
+			}
+			if (prev == "ENABLE" || prev == "DISABLE") && w == "TRIGGER" {
+				return "", fmt.Errorf("%s TRIGGER changes the database", prev)
+			}
+			if w == "NEXT" || w == "ENABLE" || w == "DISABLE" {
+				cur = w
+			}
 		}
-		if prev == "NEXT" && w == "VALUE" {
-			return "", errors.New("NEXT VALUE FOR advances a sequence")
-		}
-		prev = w
+		prev = cur
 	}
 	if m := mssqlCall.FindString(code); m != "" {
-		return "", fmt.Errorf("%s is not allowed: system procedures run SQL the guard cannot see", strings.ToUpper(strings.TrimRight(m, "( \t\r\n")))
+		return "", fmt.Errorf("%s is not allowed: system procedures and log readers run SQL or read files the guard cannot see", strings.ToUpper(strings.TrimRight(m, "( \t\r\n")))
 	}
 	for _, q := range names {
 		if n := strings.ToUpper(strings.TrimSpace(q.text)); q.called && (mssqlFuncs[n] || mssqlCall.MatchString(q.text+"(")) {

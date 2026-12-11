@@ -401,6 +401,21 @@ func TestMSSQLGuardRefuses(t *testing.T) {
 		"unterminated bracket":                  {"SELECT [a", "unterminated"},
 		"unterminated nested comment":           {"SELECT 1 /* a /* b */", "unterminated"},
 		"empty":                                 {" ; ", "empty"},
+		"verb stuck to a hex number":            {"SELECT 0x1TRUNCATE TABLE t", "TRUNCATE"},
+		"verb stuck to a float":                 {"SELECT 1e0WAITFOR DELAY '0:0:5'", "WAITFOR"},
+		"insert stuck to hex":                   {"SELECT 0x1FINSERT t VALUES (1)", "INSERT"},
+		"next stuck to a number":                {"SELECT 1NEXT VALUE FOR s", "NEXT VALUE"},
+		"goto loop":                             {"SELECT 1 a: GOTO a", "GOTO"},
+		"receive from a queue":                  {"SELECT 1 RECEIVE * FROM q", "RECEIVE"},
+		"end conversation":                      {"SELECT 1 END CONVERSATION @h", "CONVERSATION"},
+		"disable trigger":                       {"SELECT 1 DISABLE TRIGGER tr ON t", "DISABLE TRIGGER"},
+		"setuser":                               {"SELECT 1 SETUSER 'x'", "SETUSER"},
+		"revert":                                {"SELECT 1 REVERT", "REVERT"},
+		"raiserror with log":                    {"SELECT 1 RAISERROR('x',10,1) WITH LOG", "RAISERROR"},
+		"serializable hint":                     {"SELECT * FROM t WITH (SERIALIZABLE)", "SERIALIZABLE"},
+		"repeatableread hint":                   {"SELECT * FROM t WITH (REPEATABLEREAD)", "REPEATABLEREAD"},
+		"fn_dblog":                              {"SELECT * FROM fn_dblog(NULL, NULL)", "FN_DBLOG"},
+		"trace file":                            {"SELECT * FROM sys.fn_trace_gettable('x.trc', 1)", "FN_TRACE_GETTABLE"},
 	} {
 		if _, err := CheckSQLFor("sqlserver", c.sql); err == nil {
 			t.Errorf("%s: %q was accepted", name, c.sql)
@@ -430,6 +445,8 @@ func TestMSSQLGuardAccepts(t *testing.T) {
 		"words that contain a verb":  "SELECT updated_at, deleted, settings, usered FROM t",
 		"trailing semicolons":        "SELECT 1 ;; ",
 		"for json":                   "SELECT a FROM t FOR JSON AUTO",
+		"numbers and case end":       "SELECT 1e3, 0x1F, 12 AS n, CASE WHEN a = 1 THEN 2 END, enabled FROM t",
+		"offset fetch":               "SELECT a FROM t ORDER BY a OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY",
 	} {
 		if _, err := CheckSQLFor("sqlserver", q); err != nil {
 			t.Errorf("%s: %q was refused: %v", name, q, err)
