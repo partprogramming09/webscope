@@ -38,7 +38,7 @@ type Stack struct {
 }
 
 var nodeMarkers = []struct{ dep, label string }{
-	{"express", "express"}, {"koa", "koa"}, {"@nestjs/core", "nest"}, {"@angular/core", "angular"},
+	{"koa", "koa"}, {"@angular/core", "angular"},
 }
 
 var pyMarkers = []string{"django", "fastapi", "flask"}
@@ -62,8 +62,8 @@ func npmDeps(root string) map[string]bool {
 	return deps
 }
 
-// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std, vue-modules, vue-std, react, next and nuxt have an
-// exact adapter: the other stacks it knows by name answer through the generic one. Next is checked before React and Nuxt before Vue, because a
+// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std, express, nest, vue-modules, vue-std, react, next and nuxt have an
+// exact adapter: the other stacks it knows by name answer through the generic one. Next is checked before React, Nuxt before Vue, and Nest before Express, because a
 // project has the dependencies of both. A folder with no marker gives the zero Found.
 func Detect(root string) Found {
 	has := func(p string) bool { _, err := os.Stat(filepath.Join(root, p)); return err == nil }
@@ -81,6 +81,10 @@ func Detect(root string) Found {
 		return Found{"react", "react", "package.json react"}
 	case deps["vue"] && has("src/modules"):
 		return Found{"vue-modules", "vue-modules", "package.json vue+src/modules"}
+	case deps["@nestjs/core"]:
+		return Found{"nest", "nest", "package.json @nestjs/core"}
+	case deps["express"]:
+		return Found{"express", "express", "package.json express"}
 	}
 	for _, m := range nodeMarkers {
 		if deps[m.dep] {
@@ -114,7 +118,7 @@ func forced(env string) (back, front, bad string) {
 		return
 	}
 	b, f, _ := strings.Cut(env, "/")
-	if b == "laravel-modules" || b == "laravel-std" || b == "generic" {
+	if b == "laravel-modules" || b == "laravel-std" || b == "express" || b == "nest" || b == "generic" {
 		back = b
 	}
 	if f == "vue-modules" || f == "vue-std" || f == "react" || f == "next" || f == "nuxt" || f == "generic" {
@@ -152,7 +156,7 @@ func (c *Tool) stack() Stack {
 	fb, ff, bad := forced(os.Getenv("WEBSCOPE_STACK"))
 	s := Stack{}
 	var b, f string
-	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std")
+	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std", "express", "nest")
 	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std", "react", "next", "nuxt")
 	s.Back, s.Front = Backend(laravelModules{}), Frontend(vueModules{})
 	switch b {
@@ -160,6 +164,10 @@ func (c *Tool) stack() Stack {
 		s.Back = genericBack{}
 	case "laravel-std":
 		s.Back = laravelStd{}
+	case "express":
+		s.Back = expressBack{}
+	case "nest":
+		s.Back = nestBack{}
 	}
 	switch f {
 	case "generic":
@@ -174,7 +182,7 @@ func (c *Tool) stack() Stack {
 		s.Front = nuxtStd{}
 	}
 	if bad != "" {
-		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|generic>/<vue-modules|vue-std|react|next|nuxt|generic>: sides it does not name were detected"
+		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|express|nest|generic>/<vue-modules|vue-std|react|next|nuxt|generic>: sides it does not name were detected"
 	}
 	return s
 }

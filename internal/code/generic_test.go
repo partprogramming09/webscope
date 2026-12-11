@@ -83,7 +83,7 @@ func TestGenericFrontCalls(t *testing.T) {
 }
 
 func TestGenericGateForExactActions(t *testing.T) {
-	root := genTree(t, map[string]string{"package.json": `{"dependencies":{"express":"4"}}`})
+	root := genTree(t, map[string]string{"package.json": `{"dependencies":{"koa":"2"}}`})
 	for _, action := range []string{"contract", "flows", "cases"} {
 		_, err := (&Tool{Backend: root, Front: root}).do(context.Background(), input.Args{Action: action, Args: map[string]any{"endpoint": "x", "module": "x"}})
 		if err == nil || !strings.Contains(err.Error(), action+" needs an exact adapter; detected generic/generic") || !strings.Contains(err.Error(), ". Next: map / map_back") {

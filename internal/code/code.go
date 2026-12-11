@@ -227,7 +227,7 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 	}
 	q := regexp.QuoteMeta(col)
 	pat := `['"` + "`" + `]` + q + `['"` + "`" + `]|->` + q + `\b`
-	if !c.stack().Back.Exact() {
+	if back := c.stack().Back; !back.Exact() || back.Name() == "express" || back.Name() == "nest" {
 		pat += `|\.` + q + `\b`
 	}
 	hits := fsx.Grep(regexp.MustCompile(pat), files, all)

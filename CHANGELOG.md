@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.36 — 2026-12-11
+
+**`express` and `nest` exact backend adapters in `map_back`, `consumers` and `fields`.** Express and NestJS backends no longer fall back to the generic estimate.
+
+- **Detection and selection (`stack.go`).** `Detect` returns exact adapters `nest` (`package.json @nestjs/core`) and `express` (`package.json express`), checking Nest before Express; `WEBSCOPE_STACK` accepts both on the backend side; `koa` and `angular` remain generic.
+- **`map_back` output.** For `express` and `nest`, `map_back` prints the routes without `(estimate)`, names the adapter in the header, resolves `app.use`/`router.use` prefixes (with cycle guard and real-path containment under `WEBSCOPE_BACKEND`), `router.route(...)` chains, Nest `@Controller` + `@Get`/`@Post`… and `setGlobalPrefix`, and prints `  tables: …` per route from Prisma (`@@map` in `schema.prisma`), TypeORM (`@Entity` / `Repository<Entity>`), Knex and Sequelize. Output for `laravel-modules`, `laravel-std` and `generic` is unchanged.
+- **`consumers` and `fields`.** Search `.js`, `.mjs`, `.cjs`, `.ts` (skipping `*.d.ts`, `*.spec.*`, `*.test.*` in route scanning) and match `.column` property access for `express` and `nest`.
+- Checked: `TestNodeMapBackFixtures`, `TestNodeBackEdgeCases`, `TestNodeConsumersDotColumn`, `TestDetectStack`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.35 — 2026-12-11
 
 **`doctor` warns of a SQL Server login that can write; CI runs SQL Server; docs.** SQL Server has no read-only session, so "the server never writes" there rests on the login.
