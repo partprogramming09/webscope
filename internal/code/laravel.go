@@ -386,6 +386,9 @@ func (c *Tool) mapBack(args map[string]any) (string, error) {
 	if !st.Back.Exact() {
 		return c.mapBackGeneric(st, query, reqMethod, captured)
 	}
+	if isNodeBack(st.Back) {
+		return c.mapBackNode(st, query, reqMethod, captured)
+	}
 	noFront := c.Front == ""
 	base, froot, err := c.frontBase()
 	if err != nil && !noFront {

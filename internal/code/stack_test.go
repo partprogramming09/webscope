@@ -12,8 +12,8 @@ func TestDetectStack(t *testing.T) {
 		{"laravel-std", "laravel-std", "laravel-std"},
 		{"vue-modules", "vue-modules", "vue-modules"},
 		{"vue-std", "vue-std", "vue-std"},
-		{"express", "generic", "express"},
-		{"nest", "generic", "nest"},
+		{"express", "express", "express"},
+		{"nest", "nest", "nest"},
 		{"react", "react", "react"},
 		{"next", "next", "next"},
 		{"angular", "generic", "angular"},
@@ -42,6 +42,8 @@ func TestDetectStackFromEnv(t *testing.T) {
 		{"generic/generic", "generic", "generic", ""},
 		{"laravel-modules/generic", "laravel-modules", "generic", ""},
 		{"laravel-std/generic", "laravel-std", "generic", ""},
+		{"express/generic", "express", "generic", ""},
+		{"nest/generic", "nest", "generic", ""},
 		{"generic/vue-std", "generic", "vue-std", ""},
 		{"generic/react", "generic", "react", ""},
 		{"generic/next", "generic", "next", ""},
@@ -56,7 +58,7 @@ func TestDetectStackFromEnv(t *testing.T) {
 		}
 	}
 	t.Setenv("WEBSCOPE_STACK", "")
-	if s := (&Tool{Backend: filepath.Join(root, "express")}).stack(); s.Back.Name() != "generic" {
+	if s := (&Tool{Backend: filepath.Join(root, "express")}).stack(); s.Back.Name() != "express" {
 		t.Errorf("express backend answers through %s", s.Back.Name())
 	}
 }

@@ -2,6 +2,25 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.37 — 2026-12-11
+
+**`contract`, `flows` and `cases` read Nest DTOs and Express zod schemas.**
+
+- **`contract` dispatch.** Non-Laravel exact backend adapters implement an optional `ruleReader` interface; `contract` lists files with `fsx.SourceFiles(c.Backend, back.Exts())` for them while Laravel stays on `rulesFor`/`fileOf` unchanged.
+- **Nest (`class-validator` DTOs).** Follows `@Body() dto: XDto` to the imported DTO class under `WEBSCOPE_BACKEND` and reads its top-level properties (`@IsOptional()` or `prop?:` → optional, `| null` → nullable, with line numbers).
+- **Express (`zod`).** Reads `validate(XSchema)` on the route or `XSchema.parse(req.body)`/`safeParse(req.body)` in the handler, following local or imported `z.object({ … })` schemas (`.optional()`/`.nullish()` → optional, `.nullable()`/`.nullish()` → nullable; `.extend`/`.merge`/spread → `literal=false`). Joi and `express-validator` report `rules: none` with the cause.
+- **Review fixes.** Capped Express router walk (`maxNodeRoutes`/`maxNodeVisits`) with notice, pure router cycles, `fsx.MaxBytes` regular-file guard on direct reads, Nest `@Body` scoped to the method with nested parens, Express middleware before router and multiline ES imports, Nest `@Controller` object/array/non-literal/`@All`/multi-controller forms, DTO inline decorators and `extends` non-literal, zod inline/`.default`/nested/`.partial`, `setGlobalPrefix` ignoring comments and test paths, Express multiline routes and leading-`/` filter, neutral `consumers` wording for Express/Nest, and `WEBSCOPE_STACK=express/<front>` documented in `docs/reference.md`.
+- Checked: `TestNodeContract`, `TestNodeFlowsAndCases`, `TestNodeReviewFindings`, `go vet`, `gofmt`, `go test -race`. Not covered: Joi and `express-validator` rules (reported as `rules: none`).
+
+## 0.7.36 — 2026-12-11
+
+**`express` and `nest` exact backend adapters in `map_back`, `consumers` and `fields`.** Express and NestJS backends no longer fall back to the generic estimate.
+
+- **Detection and selection (`stack.go`).** `Detect` returns exact adapters `nest` (`package.json @nestjs/core`) and `express` (`package.json express`), checking Nest before Express; `WEBSCOPE_STACK` accepts both on the backend side; `koa` and `angular` remain generic.
+- **`map_back` output.** For `express` and `nest`, `map_back` prints the routes without `(estimate)`, names the adapter in the header, resolves `app.use`/`router.use` prefixes (with cycle guard and real-path containment under `WEBSCOPE_BACKEND`), `router.route(...)` chains, Nest `@Controller` + `@Get`/`@Post`… and `setGlobalPrefix`, and prints `  tables: …` per route from Prisma (`@@map` in `schema.prisma`), TypeORM (`@Entity` / `Repository<Entity>`), Knex and Sequelize. Output for `laravel-modules`, `laravel-std` and `generic` is unchanged.
+- **`consumers` and `fields`.** Search `.js`, `.mjs`, `.cjs`, `.ts` (skipping `*.d.ts`, `*.spec.*`, `*.test.*` in route scanning) and match `.column` property access for `express` and `nest`.
+- Checked: `TestNodeMapBackFixtures`, `TestNodeBackEdgeCases`, `TestNodeConsumersDotColumn`, `TestDetectStack`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.35 — 2026-12-11
 
 **`doctor` warns of a SQL Server login that can write; CI runs SQL Server; docs.** SQL Server has no read-only session, so "the server never writes" there rests on the login.
