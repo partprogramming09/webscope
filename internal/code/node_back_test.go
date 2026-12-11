@@ -1,10 +1,13 @@
 package code
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/partprogramming09/webscope/internal/fsx"
 )
 
 func TestNodeMapBackFixtures(t *testing.T) {
@@ -277,4 +280,319 @@ func TestNodeFlowsAndCases(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNodeReviewFindings(t *testing.T) {
+	t.Run("A1 express diamond router walk is capped", func(t *testing.T) {
+		files := map[string]string{
+			"package.json": `{"dependencies":{"express":"4"}}`,
+		}
+		const depth = 12 // 2^12 = 4096 paths > maxNodeRoutes (2000)
+		for i := 0; i < depth; i++ {
+			files[fmt.Sprintf("src/f%d.js", i)] = fmt.Sprintf(
+				"const next = require('./f%d');\nrouter.use('/a', next);\nrouter.use('/b', next);\n",
+				i+1,
+			)
+		}
+		files[fmt.Sprintf("src/f%d.js", depth)] = "router.get('/leaf', leafHandler);\n"
+		root := genTree(t, files)
+		out, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "leaf"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "route walk stopped at ") {
+			t.Errorf("expected route walk cap notice in:\n%s", out)
+		}
+	})
+
+	t.Run("A2 express pure cycle still reports routes", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"express":"4"}}`,
+			"src/a.js":     "const b = require('./b');\nrouter.get('/alpha', ha);\nrouter.use('/b', b);\n",
+			"src/b.js":     "const a = require('./a');\nrouter.get('/beta', hb);\nrouter.use('/a', a);\n",
+		})
+		out, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "api GET alpha") || !strings.Contains(out, "api GET b/beta") {
+			t.Errorf("expected routes from pure cycle in:\n%s", out)
+		}
+	})
+
+	t.Run("A3 oversized direct reads are skipped", func(t *testing.T) {
+		bigPad := strings.Repeat("// pad\n", fsx.MaxBytes/7+100)
+		root := genTree(t, map[string]string{
+			"package.json":         `{"dependencies":{"express":"4"}}`,
+			"prisma/schema.prisma": bigPad + "\nmodel Order {\n  @@map(\"huge_orders\")\n}\n",
+			"src/app.js":           "app.get('/orders', () => prisma.order.findMany());\n",
+		})
+		out, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "huge_orders") {
+			t.Errorf("oversized schema.prisma should be skipped:\n%s", out)
+		}
+	})
+
+	t.Run("R1 nest contract does not leak DTO from next route", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"@nestjs/core":"10"}}`,
+			"src/items.controller.ts": `
+class CreateDto {
+  name: string;
+}
+class UpdateDto {
+  title: string;
+}
+@Controller('items')
+export class ItemsController {
+  @Post('create')
+  c(@Body(new ValidationPipe()) dto: CreateDto) {}
+
+  @Post('field')
+  f(@Body('campo') campo: string) {}
+
+  @Put('update')
+  u(@Body() dto: UpdateDto) {}
+}
+`,
+		})
+		out1, err := (&Tool{Backend: root}).contract(map[string]any{"endpoint": "POST /api/items/create"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out1, "rules CreateDto") || strings.Contains(out1, "UpdateDto") {
+			t.Errorf("expected CreateDto, got:\n%s", out1)
+		}
+		out2, err := (&Tool{Backend: root}).contract(map[string]any{"endpoint": "POST /api/items/field"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out2, "rules: none (") || strings.Contains(out2, "UpdateDto") {
+			t.Errorf("expected rules: none without leaking UpdateDto, got:\n%s", out2)
+		}
+	})
+
+	t.Run("R2 express middleware before router and multiline ES import", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"express":"4"}}`,
+			"src/app.ts": "import {\n  ordersRouter,\n  r\n} from './routes/orders';\n" +
+				"app.use('/v1', auth, ordersRouter);\n" +
+				"app.use('/v2', [a, b], r);\n",
+			"src/routes/orders.ts": "router.get('/orders', list);\n",
+		})
+		out, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"api GET v1/orders", "api GET v2/orders"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("missing %q in:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("R3 nest controller and method decorator forms", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"@nestjs/core":"10"}}`,
+			"src/alpha.controller.ts": "@Controller({ version: '1', path: 'alpha' })\n" +
+				"export class AlphaController {\n  @Get('one')\n  one() {}\n}\n",
+			"src/multi.controller.ts": "@Controller(['bone', 'btwo'])\n" +
+				"export class MultiController {\n  @All('xx')\n  all() {}\n  @Get(['pp', 'qq'])\n  both() {}\n}\n",
+			"src/dyn.controller.ts": "@Controller(ROUTES.C)\n" +
+				"export class DynController {\n  @Get('zz')\n  zz() {}\n}\n",
+		})
+		cases := []struct {
+			query string
+			want  []string
+		}{
+			{"alpha", []string{"api GET alpha/one -> src/alpha.controller.ts:3 AlphaController.one"}},
+			{"xx", []string{"api ALL bone/xx", "api ALL btwo/xx"}},
+			{"pp", []string{"api GET bone/pp", "api GET btwo/pp"}},
+			{"qq", []string{"api GET bone/qq", "api GET btwo/qq"}},
+			{"zz", []string{"api GET {}/zz", "(prefix not literal)"}},
+		}
+		for _, tc := range cases {
+			out, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": tc.query})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("query %q: missing %q in:\n%s", tc.query, w, out)
+				}
+			}
+		}
+	})
+
+	t.Run("R4 multiple controllers in one file", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"@nestjs/core":"10"}}`,
+			"src/both.controller.ts": `
+@Controller('first')
+export class FirstController {
+  @Get('a')
+  one() {}
+}
+
+@Controller('second')
+export class SecondController {
+  @Get('b')
+  two() {}
+}
+`,
+		})
+		out1, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "first"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out1, "api GET first/a -> src/both.controller.ts:4 FirstController.one") {
+			t.Errorf("missing first controller route:\n%s", out1)
+		}
+		out2, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "second"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out2, "api GET second/b -> src/both.controller.ts:10 SecondController.two") {
+			t.Errorf("missing second controller route:\n%s", out2)
+		}
+	})
+
+	t.Run("R5 nest DTO inline decorators and extends", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"@nestjs/core":"10"}}`,
+			"src/inline.controller.ts": `
+class InlineDto {
+  @IsString() id: string;
+  @IsOptional() @IsString() name: string;
+  note?: string;
+}
+class ExtendedDto extends PartialType(InlineDto) {
+  @IsString() extra: string;
+}
+@Controller('dto')
+export class DtoController {
+  @Post('inline')
+  a(@Body() dto: InlineDto) {}
+
+  @Post('ext')
+  b(@Body() dto: ExtendedDto) {}
+}
+`,
+		})
+		out1, err := (&Tool{Backend: root}).contract(map[string]any{"endpoint": "POST /api/dto/inline"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out1, "3 keys, 1 required") {
+			t.Errorf("expected 3 keys, 1 required in:\n%s", out1)
+		}
+		out2, err := (&Tool{Backend: root}).contract(map[string]any{"endpoint": "POST /api/dto/ext"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out2, "incomplete:") {
+			t.Errorf("expected incomplete for extends PartialType in:\n%s", out2)
+		}
+	})
+
+	t.Run("R6 zod inline object, default, nested optional and partial", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			schema string
+			want   string
+		}{
+			{"one-line object", "const S = z.object({ a: z.string(), b: z.string().optional() });", "2 keys, 1 required"},
+			{"default is optional", "const S = z.object({\n  a: z.string(),\n  b: z.string().default('x'),\n});", "2 keys, 1 required"},
+			{"nested optional does not affect outer", "const S = z.object({\n  nested: z.object({ x: z.string().optional() }),\n});", "1 keys, 1 required"},
+			{"partial makes all optional", "const S = z.object({\n  a: z.string(),\n  b: z.number(),\n}).partial();", "2 keys, 0 required"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				root := genTree(t, map[string]string{
+					"package.json": `{"dependencies":{"express":"4","zod":"3"}}`,
+					"src/app.ts":   tc.schema + "\napp.post('/api/items', validate(S), h);\n",
+				})
+				out, err := (&Tool{Backend: root}).contract(map[string]any{"endpoint": "POST /api/items"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(out, tc.want) {
+					t.Errorf("missing %q in:\n%s", tc.want, out)
+				}
+			})
+		}
+	})
+
+	t.Run("R7 setGlobalPrefix ignores comments and test files", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"@nestjs/core":"10"}}`,
+			"src/main.ts": "// app.setGlobalPrefix('fake1');\n" +
+				"/* app.setGlobalPrefix('fake2'); */\n",
+			"test/app.e2e-spec.ts": "app.setGlobalPrefix('fake3');\n",
+			"src/orders.controller.ts": "@Controller('orders')\n" +
+				"export class OrdersController {\n  @Get()\n  list() {}\n}\n",
+		})
+		out, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "api GET orders ->") {
+			t.Errorf("expected unprefixed orders route:\n%s", out)
+		}
+		for _, bad := range []string{"fake1", "fake2", "fake3"} {
+			if strings.Contains(out, bad) {
+				t.Errorf("unexpected global prefix %q in:\n%s", bad, out)
+			}
+		}
+	})
+
+	t.Run("R8 and R10 express multiline routes, any router id, leading slash only", func(t *testing.T) {
+		root := genTree(t, map[string]string{
+			"package.json": `{"dependencies":{"express":"4"}}`,
+			"src/app.js": "router.post(\n  '/multi',\n  h1\n);\n" +
+				"r.get('/twoo',\n  h2\n);\n" +
+				"const port = app.get('port');\n",
+		})
+		outMulti, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "multi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(outMulti, "api POST multi -> src/app.js:1 h1") {
+			t.Errorf("missing multiline POST route:\n%s", outMulti)
+		}
+		outTwoo, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "twoo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(outTwoo, "api GET twoo -> src/app.js:5 h2") {
+			t.Errorf("missing r.get route:\n%s", outTwoo)
+		}
+		outPort, err := (&Tool{Backend: root}).mapBack(map[string]any{"query": "port"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(outPort, "api GET port") {
+			t.Errorf("app.get('port') must not be treated as a route:\n%s", outPort)
+		}
+	})
+
+	t.Run("R-consumers neutral wording for express and nest", func(t *testing.T) {
+		for _, dir := range []string{"express", "nest"} {
+			out, err := (&Tool{Backend: filepath.Join("testdata", "stacks", dir)}).consumers(map[string]any{
+				"table":  "orders",
+				"column": "status",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, bad := range []string{"DB::table", "$this->COLUMN"} {
+				if strings.Contains(out, bad) {
+					t.Errorf("%s consumers must not contain %q:\n%s", dir, bad, out)
+				}
+			}
+		}
+	})
 }
