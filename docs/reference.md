@@ -8,7 +8,7 @@
 
 Only `WEBSCOPE_DB_URL` is needed to start (`query`). The others switch on the rest.
 
-- `WEBSCOPE_DB_URL`: `mysql://user:password@host:port/db` or `sqlite:///path/file.db`. Enables `query`, `check` and `code fields`.
+- `WEBSCOPE_DB_URL`: `mysql://user:password@host:port/db`, `postgres://user:password@host:port/db`, `sqlserver://user:password@host:1433?database=db` or `sqlite:///path/file.db`. Enables `query`, `check` and `code fields`.
 - `WEBSCOPE_APP_URL`: the address of the tab to test, exactly as the browser writes it (scheme, host and port). `page` needs it, and it needs the Claude in Chrome extension. When the old and the new app answer on different addresses, list them separated by commas (`http://localhost:8088,http://demo.localhost:5173`): the helper then works in a tab of any of them and the requests of all of them are kept together. For an app that starts on whatever port is free, write `http://localhost:*` or `http://127.0.0.1:*` (any port of that host, no other host takes a wildcard; you write it here, the agent cannot add origins).
 - `WEBSCOPE_BACKEND`: the folder with the project's PHP. `code` uses it.
 - `WEBSCOPE_FRONT`: the folder of the Vue front (its `src/modules` is read if it exists). `code map`, `map_back` and `contract` use it.
@@ -35,9 +35,11 @@ When webscope is installed as a Claude Code plugin the same variables are plugin
 
 ## The query tool
 
-`query(sql, limit?)`: one statement that starts with SELECT, SHOW, DESCRIBE, EXPLAIN or WITH. `WEBSCOPE_DB_URL` is `mysql://user:password@host:port/db` or `sqlite:///path/file.db`; percent-encode special characters in the password. The answer is TSV (header, `\N` for NULL, rows and cells capped).
+`query(sql, limit?)`: one statement that starts with SELECT, SHOW, DESCRIBE, EXPLAIN or WITH. `WEBSCOPE_DB_URL` is `mysql://user:password@host:port/db`, `postgres://…`, `sqlserver://user:password@host:1433?database=db` or `sqlite:///path/file.db`; percent-encode special characters in the password. The answer is TSV (header, `\N` for NULL, rows and cells capped).
 
 Two layers keep it read-only: a statement check (one statement, no `INTO`, no `/*! */` comments) and a read-only session (MySQL `READ ONLY` transaction, SQLite `query_only`). Answers stop at 50 rows (at most 500), 200 characters per cell and 8000 bytes of rows (plus a one-line footer), and say when something was left out. The statement is read under the rules of MySQL and of SQLite at once and must be one safe read under both, so a quote escaped with a backslash (`'it\'s'`) is refused: double it (`'it''s'`). `LOAD_FILE`, `GET_LOCK`, `PRAGMA`, `ATTACH` and `DETACH` are refused too, and so are `FOR UPDATE` and `FOR SHARE` (they take locks) and a `WITH` that ends in `DELETE`, `UPDATE`, `INSERT` or `REPLACE` as a statement (`REPLACE(...)` and `INSERT(...)` as functions are reads). A SQLite file is opened read-only (`mode=ro`): a path that does not exist is an error and is not created.
+
+**SQL Server.** Its driver refuses a read-only transaction, so there "never writes" depends on the login: create one with only the `db_datareader` role (`CREATE LOGIN … ; CREATE USER … FOR LOGIN …; ALTER ROLE db_datareader ADD MEMBER …`) and put it in the URL. The statement check reads T-SQL (only `SELECT` or `WITH`; no `INTO`, `EXEC`, `OPENROWSET`, `xp_`/`sp_` calls or lock hints; a column named like a write word is written `[save]`), and `code(doctor)` says when the login holds INSERT, UPDATE, DELETE, ALTER or EXECUTE on its database. A tenant is a database set in the connection, never a `USE`. A `uniqueidentifier` prints as its text and a `datetime2` to the second.
 
 With `tenant` (an fqdn) the query runs in that tenant's database, found in the central database of `WEBSCOPE_DB_URL` with Hyn Tenancy's `hostnames` and `websites` tables. `WEBSCOPE_TENANT_QUERY` replaces that lookup: one `?`, the database name in the first column.
 

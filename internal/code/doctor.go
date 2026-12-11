@@ -2,6 +2,7 @@ package code
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
@@ -37,7 +38,12 @@ func (c *Tool) doctor(ctx context.Context) string {
 			add("WEBSCOPE_DB_URL", "FAIL", kind)
 			fix("fix the connection: " + kind)
 		} else {
-			add("WEBSCOPE_DB_URL", "ok", "SELECT 1 answered"+tenantNote(ctx, c.Src))
+			if w := sqlServerWrites(ctx, c.Src); w != "" {
+				add("WEBSCOPE_DB_URL", "ok", "SELECT 1 answered; the login can write ("+w+")"+tenantNote(ctx, c.Src))
+				fix("use a SQL Server login with only db_datareader: there the server cannot refuse a write by itself, the login does")
+			} else {
+				add("WEBSCOPE_DB_URL", "ok", "SELECT 1 answered"+tenantNote(ctx, c.Src))
+			}
 		}
 	}
 
@@ -121,4 +127,35 @@ func tenantNote(ctx context.Context, s *db.Source) string {
 		return "; tenants: " + strings.Join(names, ", ")
 	}
 	return ""
+}
+
+// sqlServerWrites lists the write permissions the login of a SQL Server URL holds on its database ("" for another engine, a login that only reads or
+// when it cannot tell). SQL Server has no read-only session, so what the login may do is the layer that keeps the server from writing.
+func sqlServerWrites(ctx context.Context, s *db.Source) string {
+	conn, driver, err := s.Open(ctx, "")
+	if err != nil || driver != "sqlserver" {
+		return ""
+	}
+	perms := []string{"INSERT", "UPDATE", "DELETE", "ALTER", "EXECUTE"}
+	cols := make([]string, len(perms))
+	for i, p := range perms {
+		cols[i] = "HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', '" + p + "')"
+	}
+	has := make([]sql.NullInt64, len(perms))
+	ptrs := make([]any, len(perms))
+	for i := range has {
+		ptrs[i] = &has[i]
+	}
+	ctx, cancel := context.WithTimeout(ctx, db.QueryTimeout)
+	defer cancel()
+	if err := conn.QueryRowContext(ctx, "SELECT "+strings.Join(cols, ", ")).Scan(ptrs...); err != nil {
+		return ""
+	}
+	var can []string
+	for i, h := range has {
+		if h.Valid && h.Int64 == 1 {
+			can = append(can, perms[i])
+		}
+	}
+	return strings.Join(can, ", ")
 }

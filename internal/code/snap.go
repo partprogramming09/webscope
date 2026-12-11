@@ -89,6 +89,7 @@ func (c *Tool) readChecked(ctx context.Context, stmt, tenant string) ([]string, 
 		return nil, nil, err
 	}
 	var out [][]string
+	norm := db.For(driver).Normalizer(rows)
 	vals, ptrs := make([]any, len(cols)), make([]any, len(cols))
 	for i := range vals {
 		ptrs[i] = &vals[i]
@@ -102,7 +103,7 @@ func (c *Tool) readChecked(ctx context.Context, stmt, tenant string) ([]string, 
 		}
 		r := make([]string, len(cols))
 		for i, v := range vals {
-			r[i] = rawCell(v)
+			r[i] = rawCell(norm(i, v))
 		}
 		out = append(out, r)
 	}

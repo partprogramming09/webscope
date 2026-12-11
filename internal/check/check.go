@@ -197,7 +197,7 @@ func (c *Tool) row(ctx context.Context, in checkArgs, cols []string) (map[string
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, dl.Params("SELECT "+strings.Join(quoteAll(dl, cols), ", ")+" FROM "+dl.Quote(in.Table)+" WHERE "+strings.Join(conds, " AND ")+" LIMIT 2"), vals...)
+	rows, err := tx.QueryContext(ctx, dl.Params(dl.Select(2, strings.Join(quoteAll(dl, cols), ", "), dl.Quote(in.Table)+" WHERE "+strings.Join(conds, " AND "))), vals...)
 	if err != nil {
 		return nil, err
 	}
@@ -205,11 +205,7 @@ func (c *Tool) row(ctx context.Context, in checkArgs, cols []string) (map[string
 	var found []map[string]*string
 	for rows.Next() && len(found) < 2 {
 		cells := make([]sql.NullString, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range cells {
-			ptrs[i] = &cells[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
+		if err := dl.ScanText(rows, cells); err != nil {
 			return nil, err
 		}
 		r := map[string]*string{}
@@ -268,7 +264,7 @@ func (c *Tool) listNames(ctx context.Context, in checkArgs) (string, error) {
 		return "", err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT * FROM "+db.For(driver).Quote(in.Table)+" LIMIT 0")
+	rows, err := tx.QueryContext(ctx, db.For(driver).Select(0, "*", db.For(driver).Quote(in.Table)))
 	if err != nil {
 		return "", err
 	}

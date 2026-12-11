@@ -2,6 +2,35 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.35 — 2026-12-11
+
+**`doctor` warns of a SQL Server login that can write; CI runs SQL Server; docs.** SQL Server has no read-only session, so "the server never writes" there rests on the login.
+
+- **`code(doctor)`.** With a `sqlserver://` URL it asks `HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', p)` for INSERT, UPDATE, DELETE, ALTER and EXECUTE; if any is 1 the `WEBSCOPE_DB_URL` line says `the login can write (…)` and `Next:` asks for a login with only `db_datareader`. It informs and does not block; the other engines print as before.
+- **Guard, after review and an attack against a live SQL Server 2022.** `SELECT 0x1TRUNCATE TABLE t` emptied a table and `SELECT 1e0WAITFOR DELAY …` waited: T-SQL starts a new token where a number literal ends, and the guard only cut plain digits. A word that starts with a digit is now read as each of its endings. Also refused anywhere: `GOTO` (`SELECT 1 a: GOTO a` looped forever), `RECEIVE`, `CONVERSATION`, `SETUSER`, `REVERT`, `RAISERROR`, `ENABLE`/`DISABLE TRIGGER`, the `SERIALIZABLE` and `REPEATABLEREAD` hints, and calls to `fn_dblog`, `fn_dump_dblog`, `fn_trace_gettable`, `fn_get_audit_file` and `fn_xe_file_target_read_file`. A second attack round added `ADD SENSITIVITY`/`SIGNATURE`/`COUNTER`, `OPEN`/`CLOSE` `SYMMETRIC`/`MASTER` keys (refused only as those pairs: `signature` and `master` alone are names) and a vertical tab or form feed before a call's `(`. An unbracketed column named like a refused word (`save`, `use`, `goto`) must go between brackets.
+- **CI.** Job `sqlserver` (`mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04`, pinned; a password of its own) runs `TestSQLServer*` in `internal/db` and `internal/code` and fails if any test reports `--- SKIP`.
+- **Docs.** README and `docs/reference.md` name SQL Server, the URL, the `db_datareader` login and why.
+- Checked: `TestSQLServerDoctorWarnsOfALoginThatCanWrite` (warns with an admin login, silent with a `db_datareader` one, no password in the answer) against SQL Server 2022. Not checked: the CI job itself (it runs on push).
+
+## 0.7.34 — 2026-12-11
+
+**`query`, `check` and `code` read a SQL Server.** `sqlserver://user:password@host:1433?database=db` (also `mssql://`) opens with go-mssqldb v1.12.0. MySQL, SQLite and PostgreSQL print exactly as before.
+
+- **Driver, measured against SQL Server 2022.** `BeginTx(ReadOnly: true)` fails ("read-only transactions are not supported"), so there the layers are the guard, the rollback and a login with only `db_datareader`. `?` is not a placeholder (`Incorrect syntax near '?'`) and `$1` silently reads a wrong value: the dialect writes `@p1`, `@p2`…
+- **Connection.** The tenant is a database set as a connection parameter, never a `USE`; connect and dial timeout of 5 s unless the URL sets them; a URL that does not parse fails without quoting it (it carries the password).
+- **Dialect.** `[x]` quoting (`]` doubled), `NVARCHAR(MAX)`, `INFORMATION_SCHEMA` with `SCHEMA_NAME()` for columns, tables and `code fields`, `TOP (n)` where the others use `LIMIT n` (new `Dialect.Select`), and hints for `Invalid object name` / `Invalid column name`.
+- **Values.** A `uniqueidentifier` prints as its canonical text (the driver gives 16 bytes in a mixed order), a `bit` as 1 or 0, a `time` and a `date` without the date or time they do not have; `decimal` keeps its scale and NULL stays `\N`. A `datetime2` prints to the second, as the other engines do.
+- Checked: `TestSQLServer*` against a SQL Server 2022 container with a fixture of two logins (the URL's builds `zz_*` databases and tables; the `Source` reads as `zz_reader` with only `db_datareader`): TSV and types, tenant, guard and hints, a write that skips the guard dies by permission, no password in a bad-URL error, `check`, `code fields` and `code rows`. Without `WEBSCOPE_TEST_MSSQL` they skip. Not checked: Azure SQL, Windows authentication, `encrypt` settings of a hardened server.
+
+## 0.7.33 — 2026-12-11
+
+**The query guard reads T-SQL.** A `sqlserver://` (or `mssql://`) URL makes `Source.Check` read the statement under SQL Server's rules before any connection; nothing connects to SQL Server yet (0.7.34). MySQL, SQLite and PostgreSQL read exactly as before.
+
+- **Lexicon.** `'…'` closes with `''` and has no backslash escape (`N'…'` too), `[x]` closes with `]]`, `"x"` is an identifier, `/* */` nests, `--` is always a comment (to a LF or CR), `#` is not a comment and the backtick is not a quote.
+- **Start.** Only `SELECT` or `WITH`; `SHOW`, `DESCRIBE` and `EXPLAIN` do not exist in T-SQL.
+- **No `;` needed.** T-SQL runs `SELECT 1 DELETE FROM t` as two statements, so the write words (`INSERT UPDATE DELETE MERGE EXEC EXECUTE BEGIN COMMIT ROLLBACK SAVE SET USE DECLARE WAITFOR DBCC KILL BACKUP RESTORE SHUTDOWN RECONFIGURE CHECKPOINT BULK CREATE ALTER DROP TRUNCATE GRANT DENY REVOKE READTEXT WRITETEXT UPDATETEXT`), `INTO`, `OPENQUERY/OPENROWSET/OPENDATASOURCE/OPENXML`, the hints `UPDLOCK XLOCK TABLOCKX TABLOCK HOLDLOCK PAGLOCK`, calls to `xp_*` and `sp_*`, `NEXT VALUE FOR` and `WHILE` are refused anywhere outside quotes. A keyword stuck to a number (`1DELETE`) is read as the keyword. A `[name]` or `"name"` is an identifier: a column `[update]` reads; a bracketed function name is refused only when called.
+- Checked: `TestMSSQLGuardRefuses` and `TestMSSQLGuardAccepts` (tables of known bypasses and valid reads), `TestSourceCheckReadsTheEngineOfTheURLBeforeConnecting`, `go vet`, `go test -race`. Not checked: against a SQL Server (0.7.34). Known limit: an unbracketed column named like a refused word (`save`, `kill`) must be written `[save]`.
+
 ## 0.7.32 — 2026-12-09
 
 **`code map`, `map_back`, `flows` and `cases` read a React, a Next and a Nuxt project.** Projects with `react-router`, `next` or `nuxt` now have an exact adapter instead of the generic estimate, and the three share the file reading that `vue-std` already had.

@@ -298,7 +298,7 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 	type col struct{ name, kind, null, def string }
 	var cols []col
 	dl := db.For(driver)
-	if driver == "postgres" {
+	if driver == "postgres" || driver == "sqlserver" {
 		rows, err := tx.QueryContext(ctx, dl.Fields(table))
 		if err != nil {
 			return "", err

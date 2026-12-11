@@ -359,3 +359,122 @@ func TestQuoteDoublesTheQuoteOfTheEngine(t *testing.T) {
 		}
 	}
 }
+
+// The T-SQL guard needs no server: it is a reading of text. Each row is one input and what the guard must say.
+func TestMSSQLGuardRefuses(t *testing.T) {
+	for name, c := range map[string]struct{ sql, want string }{
+		"second statement without semicolon":    {"SELECT 1 DELETE FROM t", "DELETE"},
+		"keyword stuck to a number":             {"SELECT 1DELETE FROM t", "DELETE"},
+		"keyword after a bracket":               {"SELECT [a]DELETE FROM t", "DELETE"},
+		"keyword after a string":                {"SELECT 'a'UPDATE t SET a = 1", "UPDATE"},
+		"cte that ends in a write":              {"WITH a AS (SELECT 1 x) DELETE FROM t", "DELETE"},
+		"nested comment closed early":           {"SELECT 1 /* a /* b */ */ DROP TABLE t", "DROP"},
+		"doubled bracket stays inside the name": {"SELECT [a]]b] DELETE FROM t", "DELETE"},
+		"N string closes with a quote":          {"SELECT N'a' DELETE FROM t", "DELETE"},
+		"backslash does not escape in T-SQL":    {`SELECT 'a\' DELETE FROM t --'`, "DELETE"},
+		"hash is not a comment":                 {"SELECT 1 # \nDELETE FROM t", "DELETE"},
+		"double dash needs no space":            {"SELECT 1 --x\nEXEC sp_who", "EXEC"},
+		"CR ends a line comment too":            {"SELECT 1 --x\rDELETE FROM t", "DELETE"},
+		"backtick hides nothing":                {"SELECT ` DELETE FROM t `", "DELETE"},
+		"exec":                                  {"SELECT 1 EXEC('DROP TABLE t')", "EXEC"},
+		"declare":                               {"SELECT 1 DECLARE @a int", "DECLARE"},
+		"set":                                   {"SELECT 1 SET NOCOUNT ON", "SET"},
+		"waitfor":                               {"SELECT 1 WAITFOR DELAY '00:00:10'", "WAITFOR"},
+		"while":                                 {"SELECT 1 WHILE 1 = 1 SELECT 1", "WHILE"},
+		"select into":                           {"SELECT * INTO t2 FROM t", "INTO"},
+		"openrowset":                            {"SELECT * FROM OPENROWSET('SQLNCLI', 'x', 'SELECT 1')", "OPENROWSET"},
+		"opendatasource":                        {"SELECT * FROM OPENDATASOURCE('a','b').db.dbo.t", "OPENDATASOURCE"},
+		"xp call":                               {"SELECT xp_cmdshell('dir')", "XP_CMDSHELL"},
+		"sp call":                               {"SELECT sp_x ('a')", "SP_X"},
+		"bracketed openquery call":              {"SELECT * FROM [OPENQUERY](a, 'b')", "OPENQUERY"},
+		"bracketed sp call":                     {"SELECT * FROM [sp_foo](1)", "SP_FOO"},
+		"next value for":                        {"SELECT NEXT VALUE FOR s", "NEXT VALUE"},
+		"updlock hint":                          {"SELECT * FROM t WITH (UPDLOCK)", "UPDLOCK"},
+		"tablockx hint":                         {"SELECT * FROM t WITH (TABLOCKX)", "TABLOCKX"},
+		"holdlock hint":                         {"SELECT * FROM t WITH (HOLDLOCK)", "HOLDLOCK"},
+		"starts with exec":                      {"EXEC sp_who", "must start with"},
+		"starts with show":                      {"SHOW TABLES", "must start with"},
+		"starts with explain":                   {"EXPLAIN SELECT 1", "must start with"},
+		"starts with a parenthesis":             {"(SELECT 1)", "must start with"},
+		"inner semicolon":                       {"SELECT 1; SELECT 2", "one statement"},
+		"unterminated string":                   {"SELECT 'a", "unterminated"},
+		"unterminated bracket":                  {"SELECT [a", "unterminated"},
+		"unterminated nested comment":           {"SELECT 1 /* a /* b */", "unterminated"},
+		"empty":                                 {" ; ", "empty"},
+		"verb stuck to a hex number":            {"SELECT 0x1TRUNCATE TABLE t", "TRUNCATE"},
+		"verb stuck to a float":                 {"SELECT 1e0WAITFOR DELAY '0:0:5'", "WAITFOR"},
+		"insert stuck to hex":                   {"SELECT 0x1FINSERT t VALUES (1)", "INSERT"},
+		"next stuck to a number":                {"SELECT 1NEXT VALUE FOR s", "NEXT VALUE"},
+		"goto loop":                             {"SELECT 1 a: GOTO a", "GOTO"},
+		"receive from a queue":                  {"SELECT 1 RECEIVE * FROM q", "RECEIVE"},
+		"end conversation":                      {"SELECT 1 END CONVERSATION @h", "CONVERSATION"},
+		"disable trigger":                       {"SELECT 1 DISABLE TRIGGER tr ON t", "DISABLE TRIGGER"},
+		"setuser":                               {"SELECT 1 SETUSER 'x'", "SETUSER"},
+		"revert":                                {"SELECT 1 REVERT", "REVERT"},
+		"raiserror with log":                    {"SELECT 1 RAISERROR('x',10,1) WITH LOG", "RAISERROR"},
+		"serializable hint":                     {"SELECT * FROM t WITH (SERIALIZABLE)", "SERIALIZABLE"},
+		"repeatableread hint":                   {"SELECT * FROM t WITH (REPEATABLEREAD)", "REPEATABLEREAD"},
+		"fn_dblog":                              {"SELECT * FROM fn_dblog(NULL, NULL)", "FN_DBLOG"},
+		"vertical tab before a call":            {"SELECT * FROM sys.fn_dblog\v(NULL, NULL)", "FN_DBLOG"},
+		"form feed before a bracketed call":     {"SELECT * FROM sys.[fn_dblog]\f(NULL, NULL)", "FN_DBLOG"},
+		"add sensitivity classification":        {"SELECT 1 ADD SENSITIVITY CLASSIFICATION TO t.a WITH (LABEL='x')", "ADD SENSITIVITY"},
+		"add signature":                         {"SELECT 1 ADD SIGNATURE TO p BY CERTIFICATE c", "ADD SIGNATURE"},
+		"open symmetric key":                    {"SELECT 1 OPEN SYMMETRIC KEY k DECRYPTION BY CERTIFICATE c", "OPEN SYMMETRIC"},
+		"close master key":                      {"SELECT 1 CLOSE MASTER KEY", "CLOSE MASTER"},
+		"trace file":                            {"SELECT * FROM sys.fn_trace_gettable('x.trc', 1)", "FN_TRACE_GETTABLE"},
+	} {
+		if _, err := CheckSQLFor("sqlserver", c.sql); err == nil {
+			t.Errorf("%s: %q was accepted", name, c.sql)
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %q does not mention %q", name, err, c.want)
+		}
+	}
+}
+
+func TestMSSQLGuardAccepts(t *testing.T) {
+	for name, q := range map[string]string{
+		"top":                          "SELECT TOP 5 * FROM t ORDER BY id",
+		"cte":                          "WITH a AS (SELECT 1 x) SELECT x FROM a",
+		"cte with a leading comment":   "-- note\nWITH a AS (SELECT 1 x) SELECT x FROM a",
+		"column named update":          "SELECT [update], [delete] FROM t",
+		"quoted identifier":            `SELECT "exec" FROM "set"`,
+		"text with a verb":             "SELECT 'delete from t; drop table x' AS w",
+		"N string":                     "SELECT N'it''s; fine'",
+		"backslash is text":            `SELECT 'a\' AS b, 'c'`,
+		"doubled bracket name":         "SELECT [a]]; DELETE] FROM t",
+		"hash in a name":               "SELECT * FROM #tmp",
+		"comment with a verb":          "SELECT 1 /* a /* b */ DELETE */ -- insert",
+		"nolock hint":                  "SELECT * FROM t WITH (NOLOCK)",
+		"rowlock alone":                "SELECT * FROM t WITH (ROWLOCK)",
+		"column sp_total":              "SELECT sp_total, xp_level FROM t",
+		"bracketed sp column":          "SELECT [sp_x] FROM t",
+		"words that contain a verb":    "SELECT updated_at, deleted, settings, usered FROM t",
+		"trailing semicolons":          "SELECT 1 ;; ",
+		"for json":                     "SELECT a FROM t FOR JSON AUTO",
+		"numbers and case end":         "SELECT 1e3, 0x1F, 12 AS n, CASE WHEN a = 1 THEN 2 END, enabled FROM t",
+		"columns named like key words": "SELECT signature, master, [add], enable FROM t",
+		"offset fetch":                 "SELECT a FROM t ORDER BY a OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY",
+	} {
+		if _, err := CheckSQLFor("sqlserver", q); err != nil {
+			t.Errorf("%s: %q was refused: %v", name, q, err)
+		}
+	}
+}
+
+func TestSourceCheckReadsTheEngineOfTheURLBeforeConnecting(t *testing.T) {
+	for url, refuses := range map[string]bool{
+		"sqlserver://u:p@h:1433?database=d": true, "SQLSERVER://u:p@h": true, "mssql://u:p@h": true,
+		"mysql://u:p@h/d": false, "postgres://u:p@h/d": false,
+	} {
+		// two statements with no ';': only T-SQL reads it as two
+		if _, err := (&Source{URL: url}).Check("SELECT 1 DELETE FROM t"); (err != nil) != refuses && refuses {
+			t.Errorf("%s: err=%v", url, err)
+		}
+	}
+	if _, err := (&Source{URL: "sqlserver://u:p@h"}).Check("SHOW TABLES"); err == nil {
+		t.Error("SHOW is not T-SQL")
+	}
+	if _, err := (&Source{URL: "mysql://u:p@h/d"}).Check("SHOW TABLES"); err != nil {
+		t.Errorf("MySQL still reads SHOW: %v", err)
+	}
+}

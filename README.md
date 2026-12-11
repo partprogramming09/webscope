@@ -10,7 +10,7 @@ An MCP server that lets an AI agent test a web application and understand its da
 
 When you ask an agent to «test the quotes screen», the expensive part is not thinking: it is reading. Whole pages of HTML, hundreds of table rows, the output of a `grep` over a backend. webscope answers with short, capped, structured text instead, so the agent can do the whole round (look at the screen, fill it, save, see what was stored, see what else changed) in a handful of calls.
 
-It works on any web app and any MySQL or SQLite database. It was built against a real Laravel + Vue application and its older PHP version, so some pieces are tied to a stack: `map`, `map_back`, `contract`, `flows` and `cases` to Laravel routes and Vue modules, and `legacy` to legacy PHP with the SQL inside the file and jQuery calls. The rest is generic.
+It works on any web app and any MySQL, SQLite, PostgreSQL or SQL Server database. It was built against a real Laravel + Vue application and its older PHP version, so some pieces are tied to a stack: `map`, `map_back`, `contract`, `flows` and `cases` to Laravel routes and Vue modules, and `legacy` to legacy PHP with the SQL inside the file and jQuery calls. The rest is generic.
 
 ## How it works
 
@@ -56,7 +56,7 @@ A typical session, in the order that works best:
 
 - An MCP client. The steps below use Claude Code; [docs/install.md](docs/install.md) covers Codex, Cursor, VS Code and Gemini CLI.
 - Go 1.27.3 or newer, to build the server (`go.mod`).
-- For `query`, `check` and `code fields`: a MySQL or SQLite database.
+- For `query`, `check` and `code fields`: a MySQL, SQLite, PostgreSQL or SQL Server database (`sqlserver://user:password@host:1433?database=db`).
 - For `page` and `check`: Google Chrome with the Claude in Chrome extension and a tab open on the app you test.
 - For `code`: the source folders of the app (a Laravel backend and a Vue front for `map`, `map_back`, `flows` and `cases`).
 
@@ -85,7 +85,7 @@ Reconnect with `/mcp` (a connected client keeps talking to the old process), the
 
 ## What it guarantees
 
-- **It never writes to the database.** `query` is read-only twice (a statement check, and a read-only session); `check`, `code` and `snap` only read.
+- **It never writes to the database.** `query` is read-only twice (a statement check, and a read-only session); `check`, `code` and `snap` only read. SQL Server has no read-only session, so there the second layer is the login: give the URL a login with only `db_datareader` (`doctor` warns when it can write).
 - **Writes happen only through the screen**, with your approval, on rows prefixed `ZZ_`. Cleaning up is done through the screen too.
 - **Answers are small and say what they left out**: 50 rows (at most 500), 200 characters per cell, 8000 bytes per answer. The list of tools the agent has to load stays under 1800 bytes (a test checks it).
 - **`page` is local**: a server on `127.0.0.1` with a random port and token, which answers only the origin of your app.
