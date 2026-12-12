@@ -27,13 +27,19 @@ func (nestBack) Exact() bool       { return true }
 func (nestBack) Exts() []string    { return []string{".js", ".mjs", ".cjs", ".ts"} }
 
 func isNodeBack(b Backend) bool   { return b.Name() == "express" || b.Name() == "nest" }
-func isDirectBack(b Backend) bool { return isNodeBack(b) || isPyBack(b) }
-func isNodeSource(f string) bool {
+func isDirectBack(b Backend) bool { return isNodeBack(b) || isPyBack(b) || isJvmNetBack(b) }
+func isNodeSource(root, f string) bool {
 	b := strings.ToLower(filepath.Base(f))
 	if strings.HasSuffix(b, ".d.ts") || strings.Contains(b, ".spec.") || strings.Contains(b, ".test.") || strings.Contains(b, ".e2e-spec.") {
 		return false
 	}
-	for _, seg := range strings.Split(strings.ToLower(filepath.ToSlash(f)), "/") {
+	checkPath := f
+	if root != "" {
+		if rel, err := filepath.Rel(root, f); err == nil {
+			checkPath = rel
+		}
+	}
+	for _, seg := range strings.Split(strings.ToLower(filepath.ToSlash(checkPath)), "/") {
 		if seg == "test" || seg == "tests" || seg == "__tests__" {
 			return false
 		}
@@ -314,7 +320,7 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 	mounts, mounted := map[string][]mount{}, map[string]bool{}
 	parens := map[string]parenIndex{}
 	for _, f := range files {
-		if !isNodeSource(f) {
+		if !isNodeSource(realRoot, f) {
 			continue
 		}
 		src, ok := readNodeFile(f)
@@ -512,11 +518,15 @@ func parseNestControllerArg(arg string) (prefixes []string, literal bool) {
 }
 
 func (nestBack) Routes(files []string, _ fsx.Lines) []backRoute {
+	return nestRoutes("", files)
+}
+
+func nestRoutes(root string, files []string) []backRoute {
 	files = slices.Clone(files)
 	slices.Sort(files)
 	globalPrefix, texts := "", map[string]string{}
 	for _, f := range files {
-		if !isNodeSource(f) {
+		if !isNodeSource(root, f) {
 			continue
 		}
 		if src, ok := readNodeFile(f); ok {
@@ -699,10 +709,16 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 	switch st.Back.Name() {
 	case "express":
 		routes, capped = expressRoutesCapped(root, files)
+	case "nest":
+		routes = nestRoutes(root, files)
 	case "django":
 		routes, capped = djangoRoutesCapped(root, files)
 	case "fastapi":
 		routes, capped = fastapiRoutesCapped(root, files)
+	case "aspnet":
+		routes, capped = aspnetRoutesCapped(root, files)
+	case "spring":
+		routes, capped = springRoutesCapped(root, files)
 	default:
 		routes = st.Back.Routes(files, fsx.Lines{})
 	}
@@ -722,8 +738,14 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 		}
 	}
 	var pmap map[string]string
-	if isNodeBack(st.Back) {
+	var nIdx netTableIdx
+	switch {
+	case isNodeBack(st.Back):
 		pmap = prismaMaps(root)
+	case st.Back.Name() == "aspnet":
+		nIdx = buildAspnetTableIdx(root, files)
+	case st.Back.Name() == "spring":
+		nIdx = buildSpringTableIdx(root, files)
 	}
 	tableCache := map[string][]string{}
 	out := []string{fmt.Sprintf("Backend of «%s»: routes found in the backend (%s adapter). Next: read the file at the line.", echo(query), st.Back.Name())}
@@ -750,14 +772,25 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 			l += "  <- " + strings.Join(cross[:min(2, len(cross))], ", ")
 		}
 		out = append(out, l)
-		tables, cached := tableCache[file]
+		cacheKey := file
+		if isJvmNetBack(st.Back) {
+			cacheKey = file + ":" + ln
+		}
+		tables, cached := tableCache[cacheKey]
 		if !cached {
-			if isPyBack(st.Back) {
+			lnNum := 0
+			fmt.Sscanf(ln, "%d", &lnNum)
+			switch {
+			case isPyBack(st.Back):
 				tables = pyTables(root, file)
-			} else {
+			case st.Back.Name() == "aspnet":
+				tables = aspnetTables(nIdx, file, lnNum, handler)
+			case st.Back.Name() == "spring":
+				tables = springTables(nIdx, file, lnNum, handler)
+			default:
 				tables = nodeTables(root, file, pmap)
 			}
-			tableCache[file] = tables
+			tableCache[cacheKey] = tables
 		}
 		if len(tables) > 0 {
 			out = append(out, "  tables: "+strings.Join(tables, ", "))

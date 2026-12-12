@@ -108,10 +108,24 @@ func pyDepNames(pyFile, raw string) map[string]bool {
 	return deps
 }
 
+// readManifest reads path only if it is, or links to, a regular file within fsx.MaxBytes:
+// a linked manifest (monorepos) still detects, a device or a huge file is never read.
+func readManifest(path string) ([]byte, bool) {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > fsx.MaxBytes {
+		return nil, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
 // npmDeps are the dependency names of the package.json of root, or nil: a file that is not JSON says nothing.
 func npmDeps(root string) map[string]bool {
-	raw, err := os.ReadFile(filepath.Join(root, "package.json"))
-	if err != nil {
+	raw, ok := readManifest(filepath.Join(root, "package.json"))
+	if !ok {
 		return nil
 	}
 	var p struct{ Dependencies, DevDependencies map[string]json.RawMessage }
@@ -160,7 +174,7 @@ func Detect(root string) Found {
 		return Found{"vue-std", "vue-std", "package.json vue (no src/modules)"}
 	}
 	for _, pyFile := range []string{"pyproject.toml", "requirements.txt"} {
-		if raw, err := os.ReadFile(filepath.Join(root, pyFile)); err == nil {
+		if raw, ok := readManifest(filepath.Join(root, pyFile)); ok {
 			pyDeps := pyDepNames(pyFile, string(raw))
 			for _, p := range pyMarkers {
 				if pyDeps[p] {
@@ -176,14 +190,70 @@ func Detect(root string) Found {
 		return Found{"django", "django", "manage.py"}
 	}
 	if csproj, _ := filepath.Glob(filepath.Join(root, "*.csproj")); len(csproj) > 0 {
-		return Found{"generic", "dotnet", "*.csproj"}
-	}
-	for _, m := range []struct{ file, label string }{{"pom.xml", "spring"}, {"build.gradle", "gradle"}, {"composer.json", "php"}} {
-		if has(m.file) {
-			return Found{"generic", m.label, m.file}
+		anyReadable := false
+		for _, p := range csproj {
+			if raw, ok := readManifest(p); ok {
+				anyReadable = true
+				if isAspNetCsproj(string(raw)) {
+					return Found{"aspnet", "aspnet", "*.csproj"}
+				}
+			}
+		}
+		if anyReadable {
+			return Found{"generic", "dotnet", "*.csproj"}
 		}
 	}
+	if raw, ok := readManifest(filepath.Join(root, "pom.xml")); ok {
+		if isSpringXML(string(raw)) {
+			return Found{"spring", "spring", "pom.xml"}
+		}
+		return Found{"generic", "spring", "pom.xml"}
+	}
+	for _, gf := range []string{"build.gradle", "build.gradle.kts"} {
+		if raw, ok := readManifest(filepath.Join(root, gf)); ok {
+			if isSpringGradle(string(raw)) {
+				return Found{"spring", "spring", gf}
+			}
+			return Found{"generic", "gradle", gf}
+		}
+	}
+	if has("composer.json") {
+		return Found{"generic", "php", "composer.json"}
+	}
 	return Found{}
+}
+
+func stripXMLComments(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if strings.HasPrefix(s[i:], "<!--") {
+			if end := strings.Index(s[i+4:], "-->"); end >= 0 {
+				i += 4 + end + 3
+				continue
+			}
+			break
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func isAspNetCsproj(raw string) bool {
+	s := stripXMLComments(raw)
+	return strings.Contains(s, `Sdk="Microsoft.NET.Sdk.Web"`) ||
+		strings.Contains(s, `Sdk='Microsoft.NET.Sdk.Web'`) ||
+		(strings.Contains(s, "PackageReference") && strings.Contains(s, "Microsoft.AspNetCore."))
+}
+
+func isSpringXML(raw string) bool {
+	s := stripXMLComments(raw)
+	return strings.Contains(s, "spring-boot-starter-web") || strings.Contains(s, "org.springframework.boot")
+}
+
+func isSpringGradle(raw string) bool {
+	s := stripNetCommentsAndText(raw)
+	return strings.Contains(s, "spring-boot-starter-web") || strings.Contains(s, "org.springframework.boot")
 }
 
 // forced reads WEBSCOPE_STACK=<back>/<front>; a side it does not know comes back empty, and the value is returned in bad.
@@ -192,7 +262,7 @@ func forced(env string) (back, front, bad string) {
 		return
 	}
 	b, f, _ := strings.Cut(env, "/")
-	if b == "laravel-modules" || b == "laravel-std" || b == "express" || b == "nest" || b == "django" || b == "fastapi" || b == "generic" {
+	if b == "laravel-modules" || b == "laravel-std" || b == "express" || b == "nest" || b == "django" || b == "fastapi" || b == "aspnet" || b == "spring" || b == "generic" {
 		back = b
 	}
 	if f == "vue-modules" || f == "vue-std" || f == "react" || f == "next" || f == "nuxt" || f == "generic" {
@@ -230,7 +300,7 @@ func (c *Tool) stack() Stack {
 	fb, ff, bad := forced(os.Getenv("WEBSCOPE_STACK"))
 	s := Stack{}
 	var b, f string
-	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std", "express", "nest", "django", "fastapi")
+	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std", "express", "nest", "django", "fastapi", "aspnet", "spring")
 	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std", "react", "next", "nuxt")
 	s.Back, s.Front = Backend(laravelModules{}), Frontend(vueModules{})
 	switch b {
@@ -246,6 +316,10 @@ func (c *Tool) stack() Stack {
 		s.Back = djangoBack{}
 	case "fastapi":
 		s.Back = fastapiBack{}
+	case "aspnet":
+		s.Back = aspnetBack{}
+	case "spring":
+		s.Back = springBack{}
 	}
 	switch f {
 	case "generic":

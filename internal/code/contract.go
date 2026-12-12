@@ -45,10 +45,16 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 	switch back.Name() {
 	case "express":
 		routes = expressRoutes(root, files)
+	case "nest":
+		routes = nestRoutes(root, files)
 	case "django":
 		routes, _ = djangoRoutesCapped(root, files)
 	case "fastapi":
 		routes, _ = fastapiRoutesCapped(root, files)
+	case "aspnet":
+		routes, _ = aspnetRoutesCapped(root, files)
+	case "spring":
+		routes, _ = springRoutesCapped(root, files)
 	default:
 		routes = back.Routes(files, fsx.Lines{})
 	}
@@ -104,6 +110,8 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 				out = append(out, "incomplete: the rules are not all declared statically (serializer or model built at run time): keys may be missing, so «sent, not in rules» is left out")
 			case isNodeBack(back):
 				out = append(out, "incomplete: the rules are not all declared statically (schema or DTO built at run time): keys may be missing, so «sent, not in rules» is left out")
+			case isJvmNetBack(back):
+				out = append(out, "incomplete: the rules are not all declared statically (DTO or request class not fully resolved): keys may be missing, so «sent, not in rules» is left out")
 			default:
 				out = append(out, "incomplete: the rules are not a plain [ … ] (array_merge, parent::rules(), +): keys may be missing, so «sent, not in rules» is left out")
 			}

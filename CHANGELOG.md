@@ -2,6 +2,25 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.41 — 2026-12-11
+
+**`contract`, `flows` and `cases` read ASP.NET DTOs and Spring validation.**
+
+- **ASP.NET (`net_contract.go`).** Follows `[FromBody] Type` (or the sole custom-class parameter in an `[ApiController]` action) to the DTO class or `record` under `WEBSCOPE_BACKEND`, reading `public` properties (`[Required]` or `required` → required, `Type?` → nullable), `record` parameters and one level of local inheritance; unresolved types mark `literal=false`.
+- **Spring (`net_contract.go`).** Follows `@Valid @RequestBody Type` / `@Validated @RequestBody Type` to the Java class or `record` under `WEBSCOPE_BACKEND`, reading fields/components (`@NotNull`, `@NotBlank`, `@NotEmpty` → required) and one level of local inheritance; unresolved types mark `literal=false`.
+- **`contract` dispatch.** Adds neutral incomplete-rule wording for `aspnet` and `spring`; `flows` and `cases` work with `aspnet`/`spring` backends and frontend fixtures without panics.
+- **Review and security fixes (`stack.go`, `net_back.go`, `net_contract.go`, `node_back.go`).** `Detect` reads manifests via `readManifest` (a regular file, or a link to one, of at most `fsx.MaxBytes`), so a device, a folder or an oversized manifest is not read; a linked `package.json` or `pom.xml` (monorepos) still detects, as before. `consumers` for `aspnet` and `spring` skips `src/test` relative to the backend folder, not to the common folder of its files. `findNetType` uses linear per-file paren/brace indices (`indexParens`/`indexBraces`) and `lineOffsets` to avoid O(N²) scans on unclosed declarations. `methodParamsAtLine` parses full multiline parameter blocks; Spring DTO fields with same-line annotations (`@NotNull private String a;`) are parsed and marked required. `aspnetTables` and `springTables` scope table attribution to each handler body with word-boundary and DbContext-receiver matching. `isNetSource` and `isNodeSource` filter against paths relative to `root`; Spring route mappings read only `value`/`path` or positional literals and support single-line `@GetMapping(...) method()`; ASP.NET route attributes ignore named parameters such as `Name =`; brace-depth tracking ignores braces inside string literals.
+- Checked: `TestNetAndSpringContract`, `TestNetAndSpringFlowsAndCases`, `TestNetAndSpringMapBack`, `TestNetAndSpringEdgeCases`, `go vet`, `gofmt`, `go test -race`.
+
+## 0.7.40 — 2026-12-11
+
+**`aspnet` and `spring` exact backend adapters in `map_back`, `consumers` and `fields`.** ASP.NET Core and Spring Boot backends no longer fall back to the generic estimate.
+
+- **Detection and selection (`stack.go`).** `Detect` returns exact adapters `aspnet` (`*.csproj` with `Sdk="Microsoft.NET.Sdk.Web"` or `Microsoft.AspNetCore.*` `PackageReference`) and `spring` (`pom.xml` or `build.gradle`/`build.gradle.kts` with `spring-boot-starter-web` or `org.springframework.boot`), ignoring XML/Gradle comments; `WEBSCOPE_STACK` accepts both on the backend side; plain `.csproj`, plain `pom.xml` and `build.gradle` remain generic.
+- **`map_back` output.** For `aspnet` and `spring`, `map_back` prints routes without `(estimate)`, names the adapter in the header (`aspnet adapter` / `spring adapter`), reads ASP.NET `[Route("api/[controller]")]` + `[HttpGet]`…/`[Route]` and Minimal APIs (`MapGroup`/`MapGet`…), Spring `@RestController`/`@Controller` + `@RequestMapping` + `@GetMapping`… (including array paths and `RequestMethod.*`), skips `//`, `/* */`, `"""…"""` and `@"…"` while preserving line numbers, caps walks at `maxNetRoutes` with notice, and prints `  tables: …` per route from EF Core (`DbSet`, `[Table]`, `ToTable`) and JPA (`@Entity`, `@Table`, `JpaRepository`/`CrudRepository`, `@Query(..., nativeQuery = true)`). Output for `laravel-*`, `express`, `nest`, `django`, `fastapi` and `generic` is unchanged.
+- **`consumers` and `fields`.** Search `.cs` and `.java` (skipping `bin/`, `obj/`, `target/`, `build/`, `Tests/`, `src/test/`, `*Tests.cs`) and match `.Column`, `"column"` and `@Column(name = "column")` patterns for `aspnet` and `spring`.
+- Checked: `TestNetAndSpringMapBack`, `TestNetAndSpringConsumers`, `TestNetAndSpringEdgeCases`, `TestDetectStack`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.39 — 2026-12-11
 
 **`contract`, `flows` and `cases` read DRF serializers and Pydantic models.**
