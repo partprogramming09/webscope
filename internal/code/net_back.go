@@ -539,10 +539,53 @@ func springRoutesCapped(root string, files []string) ([]backRoute, bool) {
 	return routes, capped
 }
 
+type netParsedFile struct {
+	ok        bool
+	clean     string
+	offs      []int
+	parens    parenIndex
+	braces    parenIndex
+	dbVars    []string
+	repoVars  [][2]string
+	namedBody map[string]string
+}
+
 type netTableIdx struct {
 	propTable, entityTable map[string]string
 	repoTables             map[string][]string
 	dbContexts             map[string]bool
+	files                  map[string]*netParsedFile
+}
+
+func (idx netTableIdx) parseFile(file string) *netParsedFile {
+	if idx.files != nil {
+		if pf, ok := idx.files[file]; ok {
+			return pf
+		}
+	}
+	raw, ok := readNodeFile(file)
+	pf := &netParsedFile{ok: ok}
+	if ok {
+		pf.clean = stripNetCommentsAndText(raw)
+		pf.offs = lineOffsets(pf.clean)
+		pf.parens = indexParens(pf.clean)
+		pf.braces = indexBraces(pf.clean)
+		pf.namedBody = map[string]string{}
+		if len(idx.propTable) > 0 || len(idx.repoTables) > 0 {
+			for _, m := range netTypeVarRe.FindAllStringSubmatch(pf.clean, -1) {
+				if idx.dbContexts[m[1]] || strings.HasSuffix(m[1], "DbContext") {
+					pf.dbVars = append(pf.dbVars, m[2])
+				}
+				if _, isRepo := idx.repoTables[m[1]]; isRepo {
+					pf.repoVars = append(pf.repoVars, [2]string{m[1], m[2]})
+				}
+			}
+		}
+	}
+	if idx.files != nil {
+		idx.files[file] = pf
+	}
+	return pf
 }
 
 var (
@@ -620,45 +663,55 @@ func methodBodyFrom(clean string, start int, parens, braces parenIndex) (string,
 	return "", false
 }
 
-func netHandlerBody(clean string, ln int, handler string) (string, bool) {
-	offs := lineOffsets(clean)
-	if ln < 1 || ln > len(offs) {
+func netHandlerBody(pf *netParsedFile, ln int, handler string) (string, bool) {
+	if ln < 1 || ln > len(pf.offs) {
 		return "", false
 	}
-	start := offs[ln-1]
-	parens, braces := indexParens(clean), indexBraces(clean)
+	start := pf.offs[ln-1]
 	if handler == "minimal" {
-		if open := strings.IndexByte(clean[start:], '('); open >= 0 {
-			if args, _, ok := parens.block(clean, start+open); ok {
+		if open := strings.IndexByte(pf.clean[start:], '('); open >= 0 {
+			if args, _, ok := pf.parens.block(pf.clean, start+open); ok {
 				return args, true
 			}
 		}
 		return "", false
 	}
 	if handler != "" && !strings.Contains(handler, ".") {
-		// Minimal API named method: find declaration `handler(` followed by body
-		needle := handler + "("
-		for off := 0; off < len(clean); {
-			i := strings.Index(clean[off:], needle)
-			if i < 0 {
-				break
+		// Minimal API named method: cache lookup per handler name in this file
+		if blk, cached := pf.namedBody[handler]; cached {
+			if blk != "" {
+				return blk, true
 			}
-			pos := off + i
-			if pos == 0 || !isIdentChar(clean[pos-1]) {
-				if blk, ok := methodBodyFrom(clean, pos, parens, braces); ok && blk != "" {
-					return blk, true
+		} else {
+			found := ""
+			needle := handler + "("
+			for off := 0; off < len(pf.clean); {
+				i := strings.Index(pf.clean[off:], needle)
+				if i < 0 {
+					break
 				}
+				pos := off + i
+				if pos == 0 || !isIdentChar(pf.clean[pos-1]) {
+					if blk, ok := methodBodyFrom(pf.clean, pos, pf.parens, pf.braces); ok && blk != "" {
+						found = blk
+						break
+					}
+				}
+				off = pos + 1
 			}
-			off = pos + 1
+			pf.namedBody[handler] = found
+			if found != "" {
+				return found, true
+			}
 		}
-		if open := strings.IndexByte(clean[start:], '('); open >= 0 {
-			if args, _, ok := parens.block(clean, start+open); ok {
+		if open := strings.IndexByte(pf.clean[start:], '('); open >= 0 {
+			if args, _, ok := pf.parens.block(pf.clean, start+open); ok {
 				return args, true
 			}
 		}
 		return "", false
 	}
-	return methodBodyFrom(clean, start, parens, braces)
+	return methodBodyFrom(pf.clean, start, pf.parens, pf.braces)
 }
 
 func toSnakeCase(s string) string {
@@ -692,7 +745,7 @@ func nativeQueryTables(clean string, dst map[string]bool) {
 }
 
 func buildAspnetTableIdx(root string, files []string) netTableIdx {
-	idx, dbSets := netTableIdx{propTable: map[string]string{}, entityTable: map[string]string{}, dbContexts: map[string]bool{}}, map[string]string{}
+	idx, dbSets := netTableIdx{propTable: map[string]string{}, entityTable: map[string]string{}, dbContexts: map[string]bool{}, files: map[string]*netParsedFile{}}, map[string]string{}
 	eachNetFile(root, files, func(_, clean string) bool {
 		for _, m := range csDbCtxClassRe.FindAllStringSubmatch(clean, -1) {
 			idx.dbContexts[m[1]] = true
@@ -724,24 +777,18 @@ func buildAspnetTableIdx(root string, files []string) netTableIdx {
 }
 
 func aspnetTables(idx netTableIdx, file string, ln int, handler string) []string {
-	raw, ok := readNodeFile(file)
-	if !ok {
+	pf := idx.parseFile(file)
+	if !pf.ok {
 		return nil
 	}
-	clean, seen := stripNetCommentsAndText(raw), map[string]bool{}
-	body, hasBody := netHandlerBody(clean, ln, handler)
+	seen := map[string]bool{}
+	body, hasBody := netHandlerBody(pf, ln, handler)
 	if !hasBody {
-		body = clean
-	}
-	var dbVars []string
-	for _, m := range netTypeVarRe.FindAllStringSubmatch(clean, -1) {
-		if idx.dbContexts[m[1]] || strings.HasSuffix(m[1], "DbContext") {
-			dbVars = append(dbVars, m[2])
-		}
+		body = pf.clean
 	}
 	for prop, tbl := range idx.propTable {
-		if len(dbVars) > 0 {
-			for _, v := range dbVars {
+		if len(pf.dbVars) > 0 {
+			for _, v := range pf.dbVars {
 				if hasIdent(body, v+"."+prop) {
 					seen[tbl] = true
 					break
@@ -762,7 +809,7 @@ func aspnetTables(idx netTableIdx, file string, ln int, handler string) []string
 }
 
 func buildSpringTableIdx(root string, files []string) netTableIdx {
-	idx := netTableIdx{entityTable: map[string]string{}, repoTables: map[string][]string{}}
+	idx := netTableIdx{entityTable: map[string]string{}, repoTables: map[string][]string{}, files: map[string]*netParsedFile{}}
 	type repoInfo struct {
 		name, entity string
 		native       map[string]bool
@@ -797,16 +844,16 @@ func buildSpringTableIdx(root string, files []string) netTableIdx {
 }
 
 func springTables(idx netTableIdx, file string, ln int, handler string) []string {
-	raw, ok := readNodeFile(file)
-	if !ok {
+	pf := idx.parseFile(file)
+	if !pf.ok {
 		return nil
 	}
-	clean, seen := stripNetCommentsAndText(raw), map[string]bool{}
-	body, hasBody := netHandlerBody(clean, ln, handler)
+	seen := map[string]bool{}
+	body, hasBody := netHandlerBody(pf, ln, handler)
 	if hasBody {
-		for _, m := range netTypeVarRe.FindAllStringSubmatch(clean, -1) {
-			if ts, ok := idx.repoTables[m[1]]; ok && hasIdent(body, m[2]) {
-				for _, t := range ts {
+		for _, rv := range pf.repoVars {
+			if hasIdent(body, rv[1]) {
+				for _, t := range idx.repoTables[rv[0]] {
 					seen[t] = true
 				}
 			}
@@ -815,13 +862,13 @@ func springTables(idx netTableIdx, file string, ln int, handler string) []string
 		return sortedKeys(seen)
 	}
 	for repo, ts := range idx.repoTables {
-		if hasIdent(clean, repo) {
+		if hasIdent(pf.clean, repo) {
 			for _, t := range ts {
 				seen[t] = true
 			}
 		}
 	}
-	nativeQueryTables(clean, seen)
+	nativeQueryTables(pf.clean, seen)
 	return sortedKeys(seen)
 }
 

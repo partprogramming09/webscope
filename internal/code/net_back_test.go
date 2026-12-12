@@ -342,6 +342,48 @@ public class PreController {
 		}
 	})
 
+	t.Run("2000-routes-table-lookup-fast", func(t *testing.T) {
+		csDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(csDir, "App.csproj"), []byte(`<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var cb strings.Builder
+		for i := 0; i < 2000; i++ {
+			fmt.Fprintf(&cb, "app.MapGet(\"/r/%d\", H);\n", i)
+		}
+		if err := os.WriteFile(filepath.Join(csDir, "Program.cs"), []byte(cb.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := (&Tool{Backend: csDir}).mapBack(map[string]any{"query": "r/1"}); err != nil {
+			t.Fatal(err)
+		}
+		if dur := time.Since(start); dur > maxHostileWalk {
+			t.Errorf("aspnet 2000 routes map_back took %v, want <%v", dur, maxHostileWalk)
+		}
+
+		spDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(spDir, "pom.xml"), []byte(`<project>org.springframework.boot</project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var sb strings.Builder
+		sb.WriteString("@RestController\n@RequestMapping(\"/r\")\npublic class RController {\n")
+		for i := 0; i < 2000; i++ {
+			fmt.Fprintf(&sb, "  @GetMapping(\"/%d\")\n  public String h%d() { return \"ok\"; }\n", i, i)
+		}
+		sb.WriteString("}\n")
+		if err := os.WriteFile(filepath.Join(spDir, "RController.java"), []byte(sb.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		start = time.Now()
+		if _, err := (&Tool{Backend: spDir}).mapBack(map[string]any{"query": "r/1"}); err != nil {
+			t.Fatal(err)
+		}
+		if dur := time.Since(start); dur > maxHostileWalk {
+			t.Errorf("spring 2000 routes map_back took %v, want <%v", dur, maxHostileWalk)
+		}
+	})
+
 	t.Run("oversized-file-skipped", func(t *testing.T) {
 		d := t.TempDir()
 		big := strings.Repeat("// pad\n", fsx.MaxBytes/7+100) + "\napp.MapGet(\"/big\", H);\n"
