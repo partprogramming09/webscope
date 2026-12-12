@@ -307,8 +307,9 @@ func TestPyFlowsAndCases(t *testing.T) {
 	}
 }
 
-// maxHostileWalk bounds a walk over a hostile file; the old quadratic scan took over 20s without -race, the linear one about 0.15s, so 10s tolerates -race on a loaded CI runner.
-const maxHostileWalk = 10 * time.Second
+// maxHostileWalk bounds a walk over a hostile file; the old quadratic scans took 15s to over 20s without -race, the linear ones about 0.2s,
+// so 10s still catches a quadratic scan and leaves room for a loaded CI runner; raceFactor widens it under -race.
+const maxHostileWalk = 10 * raceFactor * time.Second
 
 func TestPyReviewFindings(t *testing.T) {
 	t.Run("map_back findings", func(t *testing.T) {
