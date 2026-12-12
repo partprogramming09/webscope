@@ -2,6 +2,34 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.48 — 2026-12-11
+
+**`code doctor` says which tenancy it sees, and the docs describe the three forms.**
+
+- **`tenancy:` line (`doctor.go`).** `tenancy: hyn | stancl | template | custom query | none`; with Hyn or stancl the database line still lists up to 4 host names or domains. A `{tenant}` URL is not pinged (`WEBSCOPE_DB_URL: template · … no ping`).
+- **Docs (`docs/reference.md`, `README.md`).** The three forms, the name pattern, PostgreSQL's tenant as a schema (stancl with `PostgreSQLSchemaManager` fits; one database per tenant uses the template) and `WEBSCOPE_TENANT_QUERY` for another prefix or suffix.
+- **Review: connection cap (`query.go`).** Tenant pools are capped at 16 besides the URL's; over it, one is closed before another opens (a query running on it may fail and the next call reopens it).
+- **Review: `{tenant}` in the user or password** is refused (`Redact` could not hide the real password); `code doctor` says FAIL without pinging and `Next:` points to the database name or the host.
+- **Review: orphan stancl domains.** `domains` is joined with `tenants`, so a domain whose tenant is gone is neither listed nor taken as the only tenant.
+- Checked: `TestDoctorSaysWhichTenancyItSees` (hyn, stancl, custom, none, template on SQLite), `go vet`, `gofmt`, `go test -race`.
+
+## 0.7.47 — 2026-12-11
+
+**`WEBSCOPE_DB_URL` can be a template with `{tenant}`: one database per customer, no central one.**
+
+- **Template (`query.go`, `tenant.go`).** If the URL holds `{tenant}`, the `tenant` of the call (a name, not a host) is checked against `^[A-Za-z0-9_][A-Za-z0-9_-]*$` (at most 64 bytes) and replaces the mark; one connection is cached per tenant. A name that fails the check opens nothing. No tenant: `Failed: WEBSCOPE_DB_URL is a template ({tenant}) and the call named no tenant. Next: pass tenant (the name that replaces {tenant}).` `TenantNames`, `OnlyTenant` and `Ping` never touch the literal template. `Password` reads the mark as a name so a template with `{tenant}` in the host still hides the password.
+- Checked: SQLite template fixture, a hostile-name table (`../x`, `a/b`, `a;b`, `%7B`, `a b`, `-x`, empty, 65 bytes, `x.db?mode=rwc`, NUL, backslash: error, no connection cached, no file created, nothing written outside the folder), the password never in an error for PostgreSQL, MySQL and SQL Server templates, `go vet`, `gofmt`, `go test -race`. Not checked: a template against a real PostgreSQL, MySQL or SQL Server server.
+
+## 0.7.46 — 2026-12-11
+
+**`query`, `check` and `code` find a tenant's database with stancl/tenancy too, with no `WEBSCOPE_TENANT_QUERY`.**
+
+- **Form found once (`tenant.go`, `main.go`).** With no `WEBSCOPE_TENANT_QUERY`, the central database is probed once (cached): `hostnames`+`websites` mean Hyn Tenancy (the query is exactly the old one), `domains`+`tenants` mean stancl. With the variable set nothing changes. SQL Server is never read as stancl (no portable JSON path). A central with neither says so: `Failed: the central database has no tenant tables (…). Next: …`.
+- **stancl lookup.** domain → `tenants.data` key `tenancy_db_name`, else `tenant` + `tenants.id` (the factory prefix); one bound parameter, per dialect (`JSON_EXTRACT`, `::jsonb ->>`, `json_extract`). `TenantNames` and `OnlyTenant` read `domains.domain` (by id, 4 / exactly 1).
+- **Name check (`ValidTenant`).** The database name from the lookup is `^[A-Za-z0-9_][A-Za-z0-9_-]*$`, at most 64 bytes, for every engine and for Hyn too: wider than before only by `-` (stancl ids are often UUIDs), and a hyphen never first. Table and column names keep `ValidName`.
+- **Schema of `tenant`** now reads "tenant host or name".
+- Checked: SQLite fixtures (stancl with and without `tenancy_db_name`, JSON null, hostile names, Hyn without the variable, a database with no tenant tables), `go vet`, `gofmt`, `go test -race`. Not checked: stancl on PostgreSQL (`TestPostgresStanclTenantIsASchema` is written, skipped without `WEBSCOPE_TEST_PG`; no PostgreSQL was running here) and on MySQL.
+
 ## 0.7.45 — 2026-12-11
 
 **`code legacy` supports `.asp`, `.aspx`, `.jsp` and `.cfm` endpoints (case-insensitive) and classifies callers as `form`, `link` or `ajax`.**

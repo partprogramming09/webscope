@@ -35,6 +35,8 @@ type Source struct {
 	URL         string
 	TenantQuery string
 	mu          sync.Mutex
+	fmu         sync.Mutex // guards form, which Tenancy finds with the central connection
+	form        string
 	dbs         map[string]*sql.DB // by database name; "" is the one in the URL
 	driver      string
 }
@@ -42,7 +44,7 @@ type Source struct {
 // QueryArgs are the arguments of the query tool.
 type QueryArgs struct {
 	SQL    string `json:"sql" jsonschema:"one read-only statement"`
-	Tenant string `json:"tenant,omitempty" jsonschema:"tenant fqdn; omit for the URL's database"`
+	Tenant string `json:"tenant,omitempty" jsonschema:"tenant host or name; omit for the URL's database"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"rows, default 50, max 500"`
 }
 
@@ -56,15 +58,60 @@ func (s *Source) conn(database string) (*sql.DB, string, error) {
 	if db, ok := s.dbs[database]; ok {
 		return db, s.driver, nil
 	}
-	db, driver, err := openDB(s.URL, database)
+	raw, key := s.URL, database
+	if s.TemplateInUserinfo() { // Redact only knows the password as written, so a {tenant} in it would leak the real one
+		return nil, "", errors.New("WEBSCOPE_DB_URL has {tenant} in the user or password")
+	}
+	if s.Template() { // no central database: the tenant is the name in the URL, and nothing else may reach a connection
+		switch {
+		case database == "":
+			return nil, "", errNoTenantForTemplate
+		case !ValidTenant(database):
+			return nil, "", fmt.Errorf("%q is not a valid tenant name (letters, digits, _ and -; at most 64 bytes; not starting with -)", database)
+		}
+		raw, database = strings.ReplaceAll(raw, templateMark, database), ""
+	}
+	db, driver, err := openDB(raw, database)
 	if err != nil {
 		return nil, "", err
 	}
 	if s.dbs == nil {
 		s.dbs = map[string]*sql.DB{}
 	}
-	s.dbs[database], s.driver = db, driver
+	if key != "" {
+		s.evictTenantConns()
+	}
+	s.dbs[key], s.driver = db, driver
 	return db, driver, nil
+}
+
+// maxTenantConns bounds the pools kept besides the URL's own: any valid name opens one, so a caller cycling names would never stop.
+const maxTenantConns = 16
+
+// evictTenantConns closes tenant pools until there is room for one more. A query running on an evicted pool may fail; the next call reopens it.
+func (s *Source) evictTenantConns() {
+	for len(s.dbs) > maxTenantConns {
+		for k, d := range s.dbs {
+			if k != "" {
+				d.Close()
+				delete(s.dbs, k)
+				break
+			}
+		}
+	}
+}
+
+// TemplateInUserinfo is true when {tenant} sits in the user or password: the text before the last @ of the authority.
+func (s *Source) TemplateInUserinfo() bool {
+	_, rest, ok := strings.Cut(s.URL, "://")
+	if !ok {
+		return false
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	i := strings.LastIndex(rest, "@")
+	return i >= 0 && strings.Contains(rest[:i], templateMark)
 }
 
 // Ping runs SELECT 1 on the URL's database: nil when it answers, else the error as the driver gave it (it may carry the password: redact before showing).
@@ -81,33 +128,32 @@ func (s *Source) Ping(ctx context.Context) error {
 
 // Open is the connection to the URL's database, or to the database of tenant (an fqdn) found in the central one.
 func (s *Source) Open(ctx context.Context, tenant string) (*sql.DB, string, error) {
+	if s.Template() {
+		return s.conn(tenant)
+	}
 	db, driver, err := s.conn("")
 	if err != nil || tenant == "" {
 		return db, driver, err
 	}
-	name, err := tenantDatabase(ctx, db, driver, s.TenantQuery, tenant)
+	lookup, err := s.lookupQuery(ctx, driver)
+	if err != nil {
+		return nil, "", err
+	}
+	name, err := tenantDatabase(ctx, db, driver, lookup, tenant)
 	if err != nil {
 		return nil, "", err
 	}
 	return s.conn(name)
 }
 
-// TenantNames are up to 4 host names of the tenants in the central database (Hyn Tenancy), or none when it cannot tell: with a TenantQuery of its own the
+// TenantNames are up to 4 host names of the tenants in the central database (Hyn Tenancy or stancl), or none when it cannot tell: with a TenantQuery of its own the
 // layout is not known.
 func (s *Source) TenantNames(ctx context.Context) []string {
-	if s.TenantQuery != "" && s.TenantQuery != HynTenantQuery {
+	rows, cancel := s.hostRows(ctx, 4)
+	if rows == nil {
 		return nil
 	}
-	db, driver, err := s.conn("")
-	if err != nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	rows, err := db.QueryContext(ctx, For(driver).Select(4, "fqdn", "hostnames WHERE deleted_at IS NULL ORDER BY id"))
-	if err != nil {
-		return nil
-	}
 	defer rows.Close()
 	var names []string
 	for rows.Next() {
@@ -119,22 +165,37 @@ func (s *Source) TenantNames(ctx context.Context) []string {
 	return names
 }
 
-// OnlyTenant is the host name of the tenant when the central database (Hyn Tenancy) has exactly one, or "" when it has none, several, or cannot tell.
-func (s *Source) OnlyTenant(ctx context.Context) string {
-	if s.TenantQuery != "" && s.TenantQuery != HynTenantQuery {
-		return ""
+// hostRows reads up to n host names from the central database: hostnames.fqdn (Hyn Tenancy) or domains.domain (stancl). It is nil for the other forms, which
+// do not say where the names are. The caller closes the rows and calls cancel.
+func (s *Source) hostRows(ctx context.Context, n int) (*sql.Rows, context.CancelFunc) {
+	form := s.Tenancy(ctx)
+	if form != TenancyHyn && form != TenancyStancl {
+		return nil, nil
 	}
 	db, driver, err := s.conn("")
 	if err != nil {
-		return ""
+		return nil, nil
+	}
+	cols, from := "fqdn", "hostnames WHERE deleted_at IS NULL ORDER BY id"
+	if form == TenancyStancl {
+		cols, from = "d.domain", "domains d JOIN tenants t ON t.id = d.tenant_id ORDER BY d.id"
 	}
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
-	defer cancel()
-	rows, err := db.QueryContext(ctx, For(driver).Select(2, "fqdn", "hostnames WHERE deleted_at IS NULL ORDER BY id"))
+	rows, err := db.QueryContext(ctx, For(driver).Select(n, cols, from))
 	if err != nil {
+		cancel()
+		return nil, nil
+	}
+	return rows, cancel
+}
+
+// OnlyTenant is the host name of the tenant when the central database (Hyn Tenancy) has exactly one, or "" when it has none, several, or cannot tell.
+func (s *Source) OnlyTenant(ctx context.Context) string {
+	rows, cancel := s.hostRows(ctx, 2)
+	if rows == nil {
 		return ""
 	}
-	defer rows.Close()
+	defer cancel()
 	var names []string
 	for rows.Next() {
 		var n string
@@ -386,7 +447,7 @@ func openDB(raw, database string) (*sql.DB, string, error) {
 		cfg.RuntimeParams["standard_conforming_strings"] = "on"   // the guard reads 'a\b' without escapes, as the server must
 		cfg.RuntimeParams["statement_timeout"] = strconv.Itoa(int(QueryTimeout.Milliseconds()))
 		if database != "" { // a tenant is a schema: the server sets it, the statement of the user never does
-			if !ValidName.MatchString(database) {
+			if !ValidTenant(database) {
 				return nil, "", errors.New("the schema name of the tenant is not valid")
 			}
 			cfg.RuntimeParams["search_path"] = `"` + strings.ReplaceAll(database, `"`, `""`) + `"`
@@ -395,7 +456,7 @@ func openDB(raw, database string) (*sql.DB, string, error) {
 	case "sqlserver", "mssql":
 		q := u.Query()
 		if database != "" { // a tenant is a database, chosen by the connection and never by a USE the statement of the user could not reach
-			if !ValidName.MatchString(database) {
+			if !ValidTenant(database) {
 				return nil, "", errors.New("the database name of the tenant is not valid")
 			}
 			q.Set("database", database)
@@ -422,9 +483,9 @@ func openDB(raw, database string) (*sql.DB, string, error) {
 	return nil, "", fmt.Errorf("unsupported database URL scheme %q: use mysql or sqlite, postgres or sqlserver", u.Scheme)
 }
 
-// Password is the password inside a database URL, or "".
+// Password is the password inside a database URL, or "". The {tenant} mark of a template is read as a name.
 func Password(raw string) string {
-	if u, err := url.Parse(raw); err == nil && u.User != nil {
+	if u, err := url.Parse(strings.ReplaceAll(raw, templateMark, "x")); err == nil && u.User != nil {
 		pw, _ := u.User.Password()
 		return pw
 	}
@@ -583,6 +644,14 @@ func Failure(err error, tenant string) string {
 		next = "the database is not reachable at that address: start it or open its tunnel, check the host and port in WEBSCOPE_DB_URL; code(doctor) checks the setup in one call."
 	case ConnKind(msg) == "db_perm":
 		next = "the read-only user or its password was refused: check the user and password in WEBSCOPE_DB_URL and that the user may SELECT from this database; code(doctor) checks the setup in one call."
+	case strings.Contains(msg, "WEBSCOPE_DB_URL is a template"):
+		next = "pass tenant (the name that replaces {tenant})."
+	case strings.Contains(msg, "has {tenant} in the user or password"):
+		next = "put {tenant} in the database name or the host of WEBSCOPE_DB_URL."
+	case strings.Contains(msg, "is not a valid tenant name"):
+		next = "pass tenant as the name that replaces {tenant} in WEBSCOPE_DB_URL."
+	case strings.Contains(msg, "central database has no tenant tables"):
+		next = "this database is not a central one: omit tenant, or set WEBSCOPE_TENANT_QUERY to the query that finds the database of a tenant (one ? for the tenant, one column back)."
 	case writeVerb.MatchString(msg) || strings.Contains(msg, " is a write"):
 		next = "webscope never writes to the database: make the change through the screen (test rows start with ZZ_) and read the result with query."
 	case strings.Contains(msg, "Error 1054") || strings.Contains(msg, "no such column") || strings.Contains(msg, "SQLSTATE 42703") || strings.Contains(msg, "Invalid column name"):

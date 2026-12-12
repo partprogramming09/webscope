@@ -79,6 +79,8 @@ Then `/plugin configure webscope@webscope` asks for the database URL (stored as 
 
 Only `WEBSCOPE_DB_URL` is needed to start (`query`); each other variable switches on one more tool. All of them, with what each does, are in [docs/reference.md](docs/reference.md#environment-variables).
 
+Multi-tenant apps: `tenant` on `query`, `check` and `code` reaches a tenant's database with Hyn Tenancy, stancl/tenancy (found by their tables) or one database per customer (`{tenant}` in `WEBSCOPE_DB_URL`); `code(doctor)` says which one it sees. See [docs/reference.md](docs/reference.md#the-query-tool).
+
 ### Check that it works
 
 Reconnect with `/mcp` (a connected client keeps talking to the old process), then ask the agent for `query` with `SELECT 1` and for `page(help)`.

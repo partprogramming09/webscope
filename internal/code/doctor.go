@@ -28,6 +28,12 @@ func (c *Tool) doctor(ctx context.Context) string {
 	case c.Src == nil || c.Src.URL == "":
 		add("WEBSCOPE_DB_URL", "MISSING", "query, check and code fields need it")
 		fix("set WEBSCOPE_DB_URL to the read-only database (mysql://user:password@host:3306/db)")
+	case c.Src.TemplateInUserinfo():
+		add("WEBSCOPE_DB_URL", "FAIL", "{tenant} in the user or password")
+		fix("put {tenant} in the database name or the host of WEBSCOPE_DB_URL")
+	case c.Src.Template():
+		add("WEBSCOPE_DB_URL", "template", "one database per tenant, so no ping: a call names the tenant that replaces {tenant}")
+		add("tenancy", db.TenancyTemplate, "no central database; pass tenant on each call")
 	default:
 		if err := c.Src.Ping(ctx); err != nil {
 			msg := db.Redact(err.Error(), db.Password(c.Src.URL))
@@ -44,6 +50,7 @@ func (c *Tool) doctor(ctx context.Context) string {
 			} else {
 				add("WEBSCOPE_DB_URL", "ok", "SELECT 1 answered"+tenantNote(ctx, c.Src))
 			}
+			add("tenancy", c.Src.Tenancy(ctx), "")
 		}
 	}
 
@@ -121,7 +128,7 @@ func badAddress(list string) string {
 	return ""
 }
 
-// tenantNote lists up to 4 host names of the central database (Hyn Tenancy), or "" when there are none or it cannot tell.
+// tenantNote lists up to 4 host names of the central database (Hyn Tenancy or stancl), or "" when there are none or it cannot tell.
 func tenantNote(ctx context.Context, s *db.Source) string {
 	if names := s.TenantNames(ctx); len(names) > 0 {
 		return "; tenants: " + strings.Join(names, ", ")

@@ -83,3 +83,33 @@ func TestPostgresUnreachableOrBadURLNeverShowsThePassword(t *testing.T) {
 		}
 	}
 }
+
+// TestPostgresStanclTenantIsASchema: stancl's tables in the central schema, tenants.data as json, a tenant per schema (PostgreSQLSchemaManager).
+func TestPostgresStanclTenantIsASchema(t *testing.T) {
+	src, admin := pgSource(t)
+	for _, q := range []string{
+		`DROP TABLE IF EXISTS zz_hosts`, `DROP TABLE IF EXISTS domains, tenants`,
+		`CREATE TABLE tenants (id varchar PRIMARY KEY, data json)`, `CREATE TABLE domains (id serial PRIMARY KEY, domain varchar, tenant_id varchar)`,
+		`INSERT INTO tenants VALUES ('zz_named', '{"tenancy_db_name":"zz_ten"}'), ('zz_plain', NULL)`,
+		`INSERT INTO domains (domain, tenant_id) VALUES ('named.test', 'zz_named'), ('plain.test', 'zz_plain')`,
+		`DROP SCHEMA IF EXISTS tenantzz_plain CASCADE`, `CREATE SCHEMA tenantzz_plain`, `CREATE TABLE tenantzz_plain.zz_items (id int, name text)`, `INSERT INTO tenantzz_plain.zz_items VALUES (3, 'ZZ_plain')`,
+	} {
+		if _, err := admin.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	t.Cleanup(func() {
+		admin.Exec(`DROP TABLE IF EXISTS domains, tenants`)
+		admin.Exec(`DROP SCHEMA IF EXISTS tenantzz_plain CASCADE`)
+	})
+	src.TenantQuery = ""
+	for tenant, want := range map[string]string{"named.test": "ZZ_tenant", "plain.test": "ZZ_plain"} {
+		got, err := src.Answer(context.Background(), QueryArgs{SQL: "SELECT name FROM zz_items", Tenant: tenant})
+		if err != nil || got != "name\n"+want+"\n(1 rows)" {
+			t.Errorf("%s: %q, %v", tenant, got, err)
+		}
+	}
+	if src.Tenancy(context.Background()) != TenancyStancl {
+		t.Errorf("Tenancy = %q", src.Tenancy(context.Background()))
+	}
+}

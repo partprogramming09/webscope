@@ -13,7 +13,7 @@ Only `WEBSCOPE_DB_URL` is needed to start (`query`). The others switch on the re
 - `WEBSCOPE_BACKEND`: the folder with the project's PHP. `code` uses it.
 - `WEBSCOPE_FRONT`: the folder of the frontend (exact adapters for `vue-modules`, `vue-std`, `react`, `next`, `nuxt` and `angular`; others use `generic`). `code map`, `map_back` and `contract` use it.
 - `WEBSCOPE_LEGACY`: the folder of the legacy PHP (the one that holds the module folders, for example `public_html`). `code legacy` reads it; it never leaves it, follows no link and opens no `.env*`.
-- `WEBSCOPE_TENANT_QUERY`: a tenant lookup other than Hyn Tenancy's (see «The query tool» below).
+- `WEBSCOPE_TENANT_QUERY`: a tenant lookup other than Hyn Tenancy's or stancl's (see «The query tool» below).
 - `WEBSCOPE_DOWNLOADS`: the folder Chrome saves files to, for `page download` (default `~/Downloads`).
 - `WEBSCOPE_LOG`: the backend log (for example PHP's error log): when a request ends with status 0 or 5xx, `click`, `press` and `payloads` add the error lines written to it since that click or key began (up to 3, 200 characters each, as the log wrote them: they can hold data). The helper notes where the file ends before each click or key, so it needs no clock and no timestamp format. `payloads {after: N}` adds the error lines written since `payloads` answered `mark N`, whatever the status.
 
@@ -25,7 +25,7 @@ When webscope is installed as a Claude Code plugin the same variables are plugin
 
 ## Good to know
 
-- **Tenants.** `tenant` on `query`, `check` and `code fields` runs in another database, found in the central one (Hyn Tenancy by default).
+- **Tenants.** `tenant` on `query`, `check` and `code fields` runs in another database, found in the central one (Hyn Tenancy or stancl/tenancy by default, or a `{tenant}` template).
 - **Right addresses.** `page open {path}` goes to a router path from `code map` through the app's own Vue Router (which adds the tenant prefix) and refuses a path no route owns, naming the similar ones, so a screen is never reached by a typed URL.
 - **Errors on demand.** `page simulate {match, status}` makes the next requests to a URL answer an HTTP error, so you see what the screen does with a 500 without breaking anything.
 - **What did the action really write?** `snap` before and `snap_diff` after show only what changed, child rows included.
@@ -41,7 +41,13 @@ Two layers keep it read-only: a statement check (one statement, no `INTO`, no `/
 
 **SQL Server.** Its driver refuses a read-only transaction, so there "never writes" depends on the login: create one with only the `db_datareader` role (`CREATE LOGIN … ; CREATE USER … FOR LOGIN …; ALTER ROLE db_datareader ADD MEMBER …`) and put it in the URL. The statement check reads T-SQL (only `SELECT` or `WITH`; no `INTO`, `EXEC`, `OPENROWSET`, `xp_`/`sp_` calls or lock hints; a column named like a write word is written `[save]`), and `code(doctor)` says when the login holds INSERT, UPDATE, DELETE, ALTER or EXECUTE on its database. A tenant is a database set in the connection, never a `USE`. A `uniqueidentifier` prints as its text and a `datetime2` to the second.
 
-With `tenant` (an fqdn) the query runs in that tenant's database, found in the central database of `WEBSCOPE_DB_URL` with Hyn Tenancy's `hostnames` and `websites` tables. `WEBSCOPE_TENANT_QUERY` replaces that lookup: one `?`, the database name in the first column.
+With `tenant` the query runs in that tenant's database. Three forms, found by `code(doctor)` (`tenancy:` line):
+
+- **Hyn Tenancy** (tables `hostnames` and `websites`): `tenant` is a host name; the database is `websites.uuid`.
+- **stancl/tenancy** (tables `domains` and `tenants`): `tenant` is a domain; the database is `tenants.data` key `tenancy_db_name`, or `tenant` + `tenants.id` (the factory name) when the key is missing. Not read on SQL Server.
+- **Template:** with `{tenant}` in `WEBSCOPE_DB_URL` (e.g. `mysql://user:password@host:3306/{tenant}`) there is no central database: `tenant` is the database name and replaces the mark; without it the call fails. `doctor` does not ping it.
+
+The database name must match `^[A-Za-z0-9_][A-Za-z0-9_-]*$` and be at most 64 bytes, or nothing is opened. On PostgreSQL a tenant is a **schema** (`search_path`): stancl with `PostgreSQLSchemaManager` fits; with one database per tenant use the template. A prefix or suffix other than stancl's, or any other layout, goes in `WEBSCOPE_TENANT_QUERY`: one `?`, the database name in the first column; it replaces the lookup.
 
 ## The page tool
 
