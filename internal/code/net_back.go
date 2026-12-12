@@ -872,8 +872,7 @@ func springTables(idx netTableIdx, file string, ln int, handler string) []string
 	return sortedKeys(seen)
 }
 
-func netTableFiles(back Backend, table string, files []string) ([]string, []string) {
-	root := commonDir(files)
+func netTableFiles(back Backend, root, table string, files []string) ([]string, []string) {
 	idx := buildSpringTableIdx(root, files)
 	if back.Name() == "aspnet" {
 		idx = buildAspnetTableIdx(root, files)

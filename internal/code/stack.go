@@ -108,9 +108,10 @@ func pyDepNames(pyFile, raw string) map[string]bool {
 	return deps
 }
 
-// readManifest reads path only if it is a regular non-symlink file within fsx.MaxBytes.
+// readManifest reads path only if it is, or links to, a regular file within fsx.MaxBytes:
+// a linked manifest (monorepos) still detects, a device or a huge file is never read.
 func readManifest(path string) ([]byte, bool) {
-	fi, err := os.Lstat(path)
+	fi, err := os.Stat(path)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > fsx.MaxBytes {
 		return nil, false
 	}

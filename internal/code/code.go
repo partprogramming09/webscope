@@ -215,7 +215,7 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 		if isPyBack(back) {
 			used, models = pyTableFiles(table, files, all)
 		} else if isJvmNetBack(back) {
-			used, models = netTableFiles(back, table, files)
+			used, models = netTableFiles(back, real, table, files)
 		} else {
 			used, models = tableFiles(table, files, all)
 		}

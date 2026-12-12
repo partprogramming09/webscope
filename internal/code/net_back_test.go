@@ -110,6 +110,32 @@ func TestNetAndSpringConsumers(t *testing.T) {
 	}
 }
 
+// A test file outside the common folder of the sources (src/test next to src/main) is not a use of the table.
+func TestSpringConsumersSkipTestTree(t *testing.T) {
+	t.Setenv("WEBSCOPE_STACK", "")
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"pom.xml":                     `<project>spring-boot-starter-web</project>`,
+		"src/main/java/Order.java":    "@Entity @Table(name=\"orders\") public class Order { private int total; }\n",
+		"src/test/java/Fixtures.java": "public class Fixtures { Order o; int total; }\n",
+	} {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := (&Tool{Backend: root}).consumers(map[string]any{"table": "orders", "column": "total"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "1 files use the table") || strings.Contains(out, "Fixtures") {
+		t.Errorf("src/test counted as a use:\n%s", out)
+	}
+}
+
 func TestNetAndSpringEdgeCases(t *testing.T) {
 	t.Run("commented-manifest-does-not-detect", func(t *testing.T) {
 		d := t.TempDir()
@@ -140,8 +166,16 @@ func TestNetAndSpringEdgeCases(t *testing.T) {
 		if err := os.Symlink(realPom, filepath.Join(d, "pom.xml")); err != nil {
 			t.Fatal(err)
 		}
-		if got := Detect(d); got.Adapter != "" {
-			t.Errorf("symlink pom.xml: got %+v, want empty Found", got)
+		// A linked manifest is followed (monorepos), as before this adapter; a link to a folder is not read.
+		if got := Detect(d); got.Adapter != "spring" {
+			t.Errorf("symlink pom.xml: got %+v, want spring", got)
+		}
+		dDir := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(dDir, "pom.xml")); err != nil {
+			t.Fatal(err)
+		}
+		if got := Detect(dDir); got.Adapter != "" {
+			t.Errorf("pom.xml linked to a folder: got %+v, want empty Found", got)
 		}
 
 		dBig := t.TempDir()
