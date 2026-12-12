@@ -24,46 +24,49 @@ var (
 )
 
 func methodParamsAtLine(clean string, ln int) (string, bool) {
-	lines := strings.Split(clean, "\n")
-	if ln < 1 || ln > len(lines) {
+	offs := lineOffsets(clean)
+	if ln < 1 || ln > len(offs) {
 		return "", false
 	}
-	var sig strings.Builder
-	for i := ln - 1; i < len(lines) && i < ln+10; i++ {
-		sig.WriteString(lines[i])
-		sig.WriteByte('\n')
-		if strings.Contains(lines[i], ")") {
-			break
-		}
-	}
-	s := sig.String()
-	open := strings.IndexByte(s, '(')
+	start := offs[ln-1]
+	open := strings.IndexByte(clean[start:], '(')
 	if open < 0 {
 		return "", false
 	}
-	params, _, ok := parenBlock(s, open)
+	params, _, ok := parenBlock(clean, start+open)
 	return params, ok
 }
 
-func findBraceBlock(clean string, start int) (string, int) {
-	open := strings.IndexByte(clean[start:], '{')
-	if open < 0 {
-		return "", 0
-	}
-	open += start
-	depth := 0
-	for i := open; i < len(clean); i++ {
-		switch clean[i] {
+// indexBraces matches all '{' and '}' in text in a single linear pass, respecting quotes and backslash escapes.
+func indexBraces(text string) parenIndex {
+	closeOf := make(parenIndex)
+	var stack []int
+	var quote byte
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(text) {
+				i++
+				continue
+			}
+			if ch == quote || (ch == '\n' && quote != '`') {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
 		case '{':
-			depth++
+			stack = append(stack, i)
 		case '}':
-			depth--
-			if depth == 0 {
-				return clean[open+1 : i], strings.Count(clean[:open], "\n") + 1
+			if n := len(stack); n > 0 {
+				closeOf[stack[n-1]] = i
+				stack = stack[:n-1]
 			}
 		}
 	}
-	return "", 0
+	return closeOf
 }
 
 func findNetType(root string, exts []string, name string, isCS bool) (file, base, body string, startLine int, isRecord, ok bool) {
@@ -76,22 +79,38 @@ func findNetType(root string, exts []string, name string, isCS bool) (file, base
 		if isCS {
 			recRe, clsRe = csRecordDeclRe, csClassDeclRe
 		}
+		var parens, braces parenIndex
+		var offs []int
 		for _, m := range recRe.FindAllStringSubmatchIndex(clean, -1) {
 			if clean[m[2]:m[3]] == name {
-				if params, _, found := parenBlock(clean, m[1]-1); found {
-					file, body, startLine, isRecord, ok = f, params, strings.Count(clean[:m[0]], "\n")+1, true, true
+				if parens == nil {
+					parens, offs = indexParens(clean), lineOffsets(clean)
+				}
+				if params, _, found := parens.block(clean, m[1]-1); found {
+					file, body, startLine, isRecord, ok = f, params, offsetToLine(offs, m[0]), true, true
 					return false
 				}
 			}
 		}
 		for _, m := range clsRe.FindAllStringSubmatchIndex(clean, -1) {
 			if clean[m[2]:m[3]] == name {
-				if blk, ln := findBraceBlock(clean, m[1]); ln > 0 {
+				if braces == nil {
+					braces = indexBraces(clean)
+					if offs == nil {
+						offs = lineOffsets(clean)
+					}
+				}
+				relOpen := strings.IndexByte(clean[m[1]:], '{')
+				if relOpen < 0 {
+					break
+				}
+				open := m[1] + relOpen
+				if blk, _, found := braces.block(clean, open); found {
 					b := ""
 					if m[4] >= 0 {
 						b = clean[m[4]:m[5]]
 					}
-					file, base, body, startLine, ok = f, b, blk, ln, true
+					file, base, body, startLine, ok = f, b, blk, offsetToLine(offs, open), true
 					return false
 				}
 			}
@@ -246,18 +265,18 @@ func (springBack) Rules(root string, r backRoute) (ruleSet, string, string, stri
 			if spNotNullRe.MatchString(line) {
 				pendingReq = true
 			}
-			t := strings.TrimSpace(line)
-			if strings.Contains(t, "(") || strings.HasPrefix(t, "@") {
+			t := stripLeadingJavaAnns(line)
+			if t == "" || strings.Contains(t, "(") {
 				continue
 			}
-			if fm := spFieldRe.FindStringSubmatch(line); fm != nil {
+			if fm := spFieldRe.FindStringSubmatch(t); fm != nil {
 				name := fm[2]
 				if !seen[name] {
 					seen[name] = true
 					rs.rules = append(rs.rules, rule{name: name, required: pendingReq, line: ln0 + i})
 				}
 				pendingReq = false
-			} else if t != "" {
+			} else {
 				pendingReq = false
 			}
 		}

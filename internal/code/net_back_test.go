@@ -412,6 +412,98 @@ func TestNetAndSpringContract(t *testing.T) {
 			t.Errorf("external Java type must have literal=false and empty file, got %+v", rs2)
 		}
 	})
+
+	t.Run("contract-review-fixes", func(t *testing.T) {
+		// Finding 5 (ASP.NET): multiline params with attribute containing ')'
+		csDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(csDir, "App.csproj"), []byte(`<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		csCtrl := `[ApiController]
+[Route("api/orders")]
+public class OrdersController : ControllerBase {
+    [HttpPost]
+    public IActionResult Create(
+        [FromHeader(Name = "x")] string h,
+        [FromBody] CreateReq req) { return Ok(); }
+}
+public class CreateReq {
+    [Required]
+    public string Name { get; set; }
+}
+`
+		if err := os.WriteFile(filepath.Join(csDir, "OrdersController.cs"), []byte(csCtrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		csOut, err := (&Tool{Backend: csDir}).contract(map[string]any{"endpoint": "POST /api/orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(csOut, "rules CreateReq  OrdersController.cs: 1 keys, 1 required") {
+			t.Errorf("aspnet multiline params failed:\n%s", csOut)
+		}
+
+		// Findings 5 & 6 (Spring): multiline params with @RequestParam(...) and same-line annotations on fields
+		spDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(spDir, "pom.xml"), []byte(`<project>org.springframework.boot</project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		spCtrl := `@RestController
+@RequestMapping("/api/orders")
+public class OrderController {
+    @PostMapping
+    public void create(
+        @RequestParam(name = "x") String x,
+        @Valid @RequestBody Req req) {}
+}
+class Req {
+    @NotNull private String a;
+    @NotBlank @Size(max = 5) private String b;
+    @NotEmpty
+    private String d;
+}
+`
+		if err := os.WriteFile(filepath.Join(spDir, "OrderController.java"), []byte(spCtrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		spOut, err := (&Tool{Backend: spDir}).contract(map[string]any{"endpoint": "POST /api/orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(spOut, "rules Req  OrderController.java: 3 keys, 3 required") {
+			t.Errorf("spring multiline params / same-line annotations failed:\n%s", spOut)
+		}
+	})
+
+	t.Run("hostile-40k-unclosed-types", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, decl string
+		}{
+			{"unclosed-class", "public class Evil {\n"},
+			{"unclosed-record", "public record Evil(\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d := t.TempDir()
+				if err := os.WriteFile(filepath.Join(d, "App.csproj"), []byte(`<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				ctrl := "[ApiController]\n[Route(\"api/o\")]\npublic class OController {\n  [HttpPost]\n  public void C([FromBody] Evil dto) {}\n}\n"
+				if err := os.WriteFile(filepath.Join(d, "OController.cs"), []byte(ctrl), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(d, "Evil.cs"), []byte(strings.Repeat(tc.decl, 40000)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				if _, err := (&Tool{Backend: d}).contract(map[string]any{"endpoint": "POST /api/o"}); err != nil {
+					t.Fatal(err)
+				}
+				if dur := time.Since(start); dur > maxHostileWalk {
+					t.Errorf("%s took %v, want <%v", tc.name, dur, maxHostileWalk)
+				}
+			})
+		}
+	})
 }
 
 func TestNetAndSpringFlowsAndCases(t *testing.T) {
