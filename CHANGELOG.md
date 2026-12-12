@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.42 — 2026-12-11
+
+**`angular` exact frontend adapter for `map`, `flows`, `cases` and `contract`.** Angular projects no longer fall back to the generic estimate.
+
+- **Detection and selection (`stack.go`).** `Detect` returns exact adapter `angular` for `package.json` with `@angular/core` (checked before Vue); `WEBSCOPE_STACK` accepts `angular` on the frontend side. Output change: `code doctor` on an Angular project now reports `angular` instead of `generic`.
+- **Routes (`angular.go`).** Reads route objects from files that declare `Routes` or call `RouterModule.forRoot`, `RouterModule.forChild` or `provideRouter`, extracting `component: X`, `loadComponent: () => import(...).then(m => m.X)` and `loadChildren` (`view: "-"`), skipping `redirectTo` and `path: '**'`, and counting lines incrementally so hostile unclosed files stay linear.
+- **HTTP calls (`front_calls.go`).** Detects custom `HttpClient` field names from constructor parameters (`name: HttpClient`) and `inject(HttpClient)` alongside `this.http.get<T>(...)` / `post<T>(...)` calls; output for React, Vue, Next and Nuxt is unchanged.
+- Checked: `TestAdapter`, `TestAngularRoutesEdges`, `TestAngularHttpClientCalls`, `TestAngularRoutesHostile40kLines`, `TestDetectStack`, `TestDetectStackFromEnv`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.41 — 2026-12-11
 
 **`contract`, `flows` and `cases` read ASP.NET DTOs and Spring validation.**

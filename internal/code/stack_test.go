@@ -16,7 +16,7 @@ func TestDetectStack(t *testing.T) {
 		{"nest", "nest", "nest"},
 		{"react", "react", "react"},
 		{"next", "next", "next"},
-		{"angular", "generic", "angular"},
+		{"angular", "angular", "angular"},
 		{"nuxt", "nuxt", "nuxt"},
 		{"django", "django", "django"},
 		{"fastapi", "fastapi", "fastapi"},
@@ -52,6 +52,7 @@ func TestDetectStackFromEnv(t *testing.T) {
 		{"generic/react", "generic", "react", ""},
 		{"generic/next", "generic", "next", ""},
 		{"generic/nuxt", "generic", "nuxt", ""},
+		{"generic/angular", "generic", "angular", ""},
 		{"bogus", "laravel-modules", "vue-modules", "bogus"},
 	}
 	for _, c := range cases {
