@@ -267,12 +267,42 @@ func limited(statement, cls, uri string, table []struct{ name, verb, suffix stri
 
 var laravelRouteNameRe = regexp.MustCompile(`->\s*name\(\s*['"]([^'"]+)['"]\s*\)`)
 
-// routeNameAt reads ->name('...') in the same PHP route statement starting at pos.
+// routeNameAt reads ->name('...') in the same PHP route statement starting at pos, skipping semicolons inside parentheses or braces.
 func routeNameAt(text string, pos int) string {
-	end := min(len(text), pos+512)
+	end := min(len(text), pos+2048)
 	seg := text[pos:end]
-	if i := strings.IndexByte(seg, ';'); i >= 0 {
-		seg = seg[:i]
+	pDepth, bDepth := 0, 0
+	for i := 0; i < len(seg); i++ {
+		switch seg[i] {
+		case '\'', '"':
+			q := seg[i]
+			for i++; i < len(seg); i++ {
+				if seg[i] == '\\' {
+					i++
+					continue
+				}
+				if seg[i] == q {
+					break
+				}
+			}
+		case '(':
+			pDepth++
+		case ')':
+			if pDepth > 0 {
+				pDepth--
+			}
+		case '{':
+			bDepth++
+		case '}':
+			if bDepth > 0 {
+				bDepth--
+			}
+		case ';':
+			if pDepth == 0 && bDepth == 0 {
+				seg = seg[:i]
+				i = len(seg)
+			}
+		}
 	}
 	if m := laravelRouteNameRe.FindStringSubmatch(seg); m != nil {
 		return m[1]

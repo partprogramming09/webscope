@@ -368,3 +368,66 @@ func TestTemplatesParserLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestTemplatesNamedRoutesReviewFixes(t *testing.T) {
+	t.Run("double quotes inside blade {{ route(...) }}", func(t *testing.T) {
+		src := `<form method="POST" action="{{ route("orders.update", $o) }}">@method('PUT')</form>`
+		forms := parseTemplateForms(src)
+		if len(forms) != 1 {
+			t.Fatalf("got %d forms, want 1", len(forms))
+		}
+		if got := formNamedRouteKey(forms[0], "resources/views/orders/edit.blade.php"); got != "orders.update" {
+			t.Errorf("named route key = %q, want orders.update (rawAction=%q)", got, forms[0].rawAction)
+		}
+	})
+
+	t.Run("unclosed form tag does not swallow following real form", func(t *testing.T) {
+		src := `<form action="a` + strings.Repeat("\n", 100) + `<form method=post action=/real><input name="x"></form>`
+		forms := parseTemplateForms(src)
+		if len(forms) != 1 || forms[0].method != "POST" || forms[0].action != "/real" {
+			t.Fatalf("got %+v, want single POST /real form", forms)
+		}
+	})
+
+	t.Run("django top-level name= ignores kwargs=dict(name=...)", func(t *testing.T) {
+		got := djangoPathName("orders", []string{"kwargs=dict(name='zz')", "name='real'"})
+		if got != "orders:real" {
+			t.Errorf("djangoPathName = %q, want orders:real", got)
+		}
+	})
+
+	t.Run("laravel closure route with semicolon keeps ->name()", func(t *testing.T) {
+		src := `Route::get('/a', function(){ $x=1; })->name('a.b');`
+		if got := routeNameAt(src, 0); got != "a.b" {
+			t.Errorf("routeNameAt = %q, want a.b", got)
+		}
+	})
+
+	t.Run("razor method+name disambiguates GET and POST with different URIs", func(t *testing.T) {
+		dir := t.TempDir()
+		write := func(rel, body string) {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("App.csproj", `<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`)
+		write("Controllers/OrdersController.cs", `using Microsoft.AspNetCore.Mvc;
+public class OrdersController : ControllerBase {
+    [HttpGet("/orders/new")]
+    [HttpPost("/orders/save")]
+    public IActionResult Edit() => Ok();
+}`)
+		write("Views/Orders/Edit.cshtml", `<form asp-controller="Orders" asp-action="Edit" method="post"></form>`)
+		got, err := code(t, &Tool{Backend: dir, Front: dir}, "map", map[string]any{"module": "orders"})
+		if err != nil {
+			t.Fatalf("map error: %v", err)
+		}
+		if !strings.Contains(got, "POST /orders/save  Views/Orders/Edit.cshtml:1") {
+			t.Errorf("expected POST /orders/save:\n%s", got)
+		}
+	})
+}

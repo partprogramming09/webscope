@@ -13,14 +13,14 @@ import (
 )
 
 const (
-	maxTemplateBytes = 1 << 20 // 1 MiB cap per template file
-	maxFormBytes     = 64 << 10
-	maxFormTagBytes  = 4 << 10
-	maxActionBytes   = 80
+	maxTemplateBytes  = 1 << 20 // 1 MiB cap per template file
+	maxFormBytes      = 64 << 10
+	maxFormTagBytes   = 4 << 10
+	maxFormScanBudget = 2 << 20
+	maxActionBytes    = 80
 )
 
 var (
-	tplAttrRe       = regexp.MustCompile(`(?i)([a-zA-Z_:@][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
 	bladeMethodRe   = regexp.MustCompile(`(?i)@method\s*\(\s*['"]([a-zA-Z]+)['"]\s*\)`)
 	bladeURLRe      = regexp.MustCompile(`^\{\{\s*url\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}$`)
 	bladeRouteRe    = regexp.MustCompile(`^\{\{\s*route\(\s*['"]([^'"]+)['"]`)
@@ -54,12 +54,16 @@ func (templatesStd) Modules(base string) (map[string]*frontModule, []string, err
 	var names []string
 	var named map[string]string
 	namedLoaded := false
-	lookup := func(key string) (string, bool) {
+	lookup := func(method, key string) (string, bool) {
 		if !namedLoaded {
 			named = backendNamedRoutes(base)
 			namedLoaded = true
 		}
-		uri, ok := named[strings.ToLower(key)]
+		lk := strings.ToLower(key)
+		if uri, ok := named[strings.ToLower(method)+" "+lk]; ok {
+			return uri, true
+		}
+		uri, ok := named[lk]
 		return uri, ok
 	}
 	for _, f := range files {
@@ -95,7 +99,7 @@ func (templatesStd) Modules(base string) (map[string]*frontModule, []string, err
 		for _, fm := range forms {
 			action := fm.action
 			if key := formNamedRouteKey(fm, rel); key != "" {
-				if uri, ok := lookup(key); ok {
+				if uri, ok := lookup(fm.method, key); ok {
 					action = "/" + uri
 				}
 			}
@@ -159,6 +163,7 @@ func firstSubdirOrShared(sub string) string {
 type parsedForm struct {
 	method        string
 	action        string
+	rawAction     string
 	aspController string
 	aspAction     string
 	hasActionAttr bool
@@ -208,7 +213,7 @@ func indexFormClose(s string) (int, int, bool) {
 }
 
 // findFormOpenTag scans from offset for the next <form ...> opening tag, skipping quoted strings and template blocks so '->' inside Blade attributes does not close the tag early.
-func findFormOpenTag(text string, from int) (start, openEnd int, attrs string, ok bool) {
+func findFormOpenTag(text string, from int, budget *int) (start, openEnd int, attrs string, ok bool) {
 	for from < len(text) {
 		start = indexFormStart(text, from)
 		if start < 0 {
@@ -245,12 +250,18 @@ func findFormOpenTag(text string, from int) (start, openEnd int, attrs string, o
 				i += 2 + end + 2
 			case text[i] == '"' || text[i] == '\'':
 				q := text[i]
-				end := strings.IndexByte(text[i+1:limit], q)
-				if end < 0 {
-					i = limit
-					continue
+				i++
+				for i < limit {
+					if end := skipTemplateBlock(text, i, limit); end > i {
+						i = end
+						continue
+					}
+					if text[i] == q {
+						i++
+						break
+					}
+					i++
 				}
-				i += 1 + end + 1
 			case text[i] == '>':
 				openEnd = i + 1
 				attrs = text[start+len("<form") : i]
@@ -263,17 +274,45 @@ func findFormOpenTag(text string, from int) (start, openEnd int, attrs string, o
 		if closed {
 			return start, openEnd, attrs, true
 		}
-		from = limit
+		if budget != nil && *budget > 0 {
+			*budget -= limit - start
+			from = start + len("<form")
+		} else {
+			from = limit
+		}
 	}
 	return 0, 0, "", false
+}
+
+// skipTemplateBlock skips a {{ ... }}, {!! ... !!} or {% ... %} block starting at i within limit.
+func skipTemplateBlock(s string, i, limit int) int {
+	switch {
+	case strings.HasPrefix(s[i:], "{{"):
+		if end := strings.Index(s[i+2:limit], "}}"); end >= 0 {
+			return i + 2 + end + 2
+		}
+		return limit
+	case strings.HasPrefix(s[i:], "{!!"):
+		if end := strings.Index(s[i+3:limit], "!!}"); end >= 0 {
+			return i + 3 + end + 3
+		}
+		return limit
+	case strings.HasPrefix(s[i:], "{%"):
+		if end := strings.Index(s[i+2:limit], "%}"); end >= 0 {
+			return i + 2 + end + 2
+		}
+		return limit
+	}
+	return i
 }
 
 // parseTemplateForms extracts all <form> elements from text with a linear scan and a per-form body cap.
 func parseTemplateForms(text string) []parsedForm {
 	var forms []parsedForm
 	pos, line, linePos := 0, 1, 0
+	budget := maxFormScanBudget
 	for pos < len(text) {
-		start, openEnd, attrs, ok := findFormOpenTag(text, pos)
+		start, openEnd, attrs, ok := findFormOpenTag(text, pos, &budget)
 		if !ok {
 			break
 		}
@@ -285,7 +324,12 @@ func parseTemplateForms(text string) []parsedForm {
 		}
 		body := text[openEnd:bodyLimit]
 		nextPos := bodyLimit
-		if cs, ce, ok := indexFormClose(body); ok {
+		cs, ce, hasClose := indexFormClose(body)
+		nextForm := indexFormStart(body, 0)
+		if nextForm >= 0 && (!hasClose || nextForm < cs) {
+			body = body[:nextForm]
+			nextPos = openEnd + nextForm
+		} else if hasClose {
 			body = body[:cs]
 			nextPos = openEnd + ce
 		}
@@ -299,13 +343,15 @@ func parseTemplateForms(text string) []parsedForm {
 		if ov := formMethodOverride(body); ov != "" {
 			method = ov
 		}
+		rawAct := strings.TrimSpace(attrMap["action"])
 		action := normalizeFormAction(attrMap)
 		forms = append(forms, parsedForm{
 			method:        method,
 			action:        action,
+			rawAction:     rawAct,
 			aspController: strings.TrimSpace(attrMap["asp-controller"]),
 			aspAction:     strings.TrimSpace(attrMap["asp-action"]),
-			hasActionAttr: strings.TrimSpace(attrMap["action"]) != "",
+			hasActionAttr: rawAct != "",
 			line:          line,
 			body:          body,
 		})
@@ -314,22 +360,65 @@ func parseTemplateForms(text string) []parsedForm {
 	return forms
 }
 
-// parseTagAttrs parses HTML attributes into a lowercase-keyed map.
+// parseTagAttrs parses HTML attributes into a lowercase-keyed map, treating {{ }}, {!! !!} and {% %} as opaque inside quoted values.
 func parseTagAttrs(raw string) map[string]string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
 	attrs := map[string]string{}
-	for _, m := range tplAttrRe.FindAllStringSubmatch(raw, -1) {
-		key := strings.ToLower(m[1])
-		val := m[2]
-		if val == "" && m[3] != "" {
-			val = m[3]
+	n := len(raw)
+	for i := 0; i < n; {
+		for i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r' || raw[i] == '/') {
+			i++
 		}
-		if val == "" && m[4] != "" {
-			val = m[4]
+		if i >= n {
+			break
 		}
-		attrs[key] = val
+		ks := i
+		for i < n && raw[i] != '=' && raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\n' && raw[i] != '\r' && raw[i] != '/' {
+			i++
+		}
+		key := strings.ToLower(raw[ks:i])
+		for i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') {
+			i++
+		}
+		if i >= n || raw[i] != '=' {
+			continue
+		}
+		i++
+		for i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		var val string
+		if raw[i] == '"' || raw[i] == '\'' {
+			q := raw[i]
+			i++
+			vs := i
+			for i < n {
+				if end := skipTemplateBlock(raw, i, n); end > i {
+					i = end
+					continue
+				}
+				if raw[i] == q {
+					val = raw[vs:i]
+					i++
+					break
+				}
+				i++
+			}
+		} else {
+			vs := i
+			for i < n && raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\n' && raw[i] != '\r' {
+				i++
+			}
+			val = raw[vs:i]
+		}
+		if key != "" {
+			attrs[key] = val
+		}
 	}
 	return attrs
 }
@@ -436,10 +525,10 @@ func normalizeFormAction(attrs map[string]string) string {
 // formNamedRouteKey extracts the named route lookup key from a Blade route(), Django {% url %}, or Razor asp-action form.
 func formNamedRouteKey(fm parsedForm, rel string) string {
 	if fm.hasActionAttr {
-		if m := bladeRouteRe.FindStringSubmatch(fm.action); m != nil {
+		if m := bladeRouteRe.FindStringSubmatch(fm.rawAction); m != nil {
 			return m[1]
 		}
-		if m := djangoURLRe.FindStringSubmatch(fm.action); m != nil {
+		if m := djangoURLRe.FindStringSubmatch(fm.rawAction); m != nil {
 			return m[1]
 		}
 		return ""
@@ -491,6 +580,10 @@ func backendNamedRoutes(base string) map[string]string {
 	for _, r := range back.Routes(files, fsx.Lines{}) {
 		if r.name != "" {
 			key := strings.ToLower(r.name)
+			mKey := strings.ToLower(r.method) + " " + key
+			if _, exists := out[mKey]; !exists {
+				out[mKey] = r.uri
+			}
 			if _, exists := out[key]; !exists {
 				out[key] = r.uri
 			}

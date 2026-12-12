@@ -88,7 +88,7 @@ var rejectCall = regexp.MustCompile(`(?i)\b(throw\s+new\s+\w+|die\s*\(|exit\s*\(
 func rejectsOf(file string, all fsx.Lines) []string {
 	var out []string
 	for _, h := range fsx.Grep(rejectCall, []string{file}, all) {
-		if t := h.Text; strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") {
+		if t := h.Text; strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") || strings.HasPrefix(t, "'") || strings.HasPrefix(t, "<%--") || strings.HasPrefix(t, "<!--") {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%d: %s", h.Line, clipText(h.Text, 90)))
@@ -147,6 +147,8 @@ func isLegacyEndpoint(name string) bool {
 func callerKind(before string) string {
 	b := strings.ToLower(before)
 	switch {
+	case strings.Contains(b, "response.redirect") || strings.Contains(b, "sendredirect") || (strings.Contains(b, "header(") && strings.Contains(b, "location:")):
+		return "redirect"
 	case strings.Contains(b, "action="):
 		return "form"
 	case strings.Contains(b, "href=") || strings.Contains(b, "location") || strings.Contains(b, "window.open"):
@@ -154,6 +156,17 @@ func callerKind(before string) string {
 	default:
 		return "ajax"
 	}
+}
+
+// legacyRelAfterBase returns the path after the base folder segment matched case-insensitively without slicing by lowered byte offsets.
+func legacyRelAfterBase(target, base string) (string, bool) {
+	parts := strings.Split(target, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		if strings.EqualFold(parts[i], base) {
+			return strings.Join(parts[i+1:], "/"), true
+		}
+	}
+	return "", false
 }
 
 // legacy lists the endpoints of a legacy folder with their callers and tables and, with module, compares those tables with the new module's: a text estimate.
@@ -198,11 +211,12 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 	for _, h := range fsx.Grep(legacyMention, files, all) {
 		inside := strings.HasPrefix(h.File, dir+string(filepath.Separator))
 		locPrefix := fmt.Sprintf("%s:%d", filepath.ToSlash(strings.TrimPrefix(h.File, real+string(filepath.Separator))), h.Line)
+		prevEnd := 0
 		for _, loc := range legacyMention.FindAllStringSubmatchIndex(h.Text, -1) {
 			target := h.Text[loc[2]:loc[3]]
 			var rel string
-			if i := strings.Index(strings.ToLower(target), strings.ToLower(base)+"/"); i >= 0 && (i == 0 || target[i-1] == '/') {
-				rel = target[i+len(base)+1:]
+			if r, ok := legacyRelAfterBase(target, base); ok {
+				rel = r
 			} else if inside {
 				rel = strings.TrimPrefix(target, "./")
 			}
@@ -210,7 +224,8 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 			if s == nil {
 				s = sidesLower[strings.ToLower(rel)]
 			}
-			where := locPrefix + " " + callerKind(h.Text[:loc[0]])
+			where := locPrefix + " " + callerKind(h.Text[prevEnd:loc[0]])
+			prevEnd = loc[1]
 			if s != nil && !strings.HasPrefix(h.File, filepath.Join(dir, filepath.FromSlash(s.rel))) && !slicesContains(s.callers, where) {
 				s.callers = append(s.callers, where)
 			}

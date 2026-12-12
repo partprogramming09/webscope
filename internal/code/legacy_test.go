@@ -265,3 +265,64 @@ func TestLegacyBeyondPHPAndCallerKinds(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyReviewFixes(t *testing.T) {
+	t.Run("kelvin sign folder name does not panic", func(t *testing.T) {
+		root := t.TempDir()
+		kdir := strings.Repeat("\u212A", 8)
+		p := filepath.Join(root, kdir, "a.php")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("<?php $db->query('SELECT * FROM t'); ?>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "caller.js"), []byte("$.get('kkkkkkkk/a.php');\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := code(t, &Tool{Legacy: root}, "legacy", map[string]any{"path": kdir})
+		if err != nil {
+			t.Fatalf("legacy error: %v", err)
+		}
+		if !strings.Contains(out, "a.php <- caller.js:1 ajax") {
+			t.Errorf("expected caller match without panic:\n%s", out)
+		}
+	})
+
+	t.Run("multiple mentions on one line and redirect kind and comment rejects", func(t *testing.T) {
+		root := t.TempDir()
+		write := func(rel, body string) {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("m/a.php", "<?php ?>")
+		write("m/b.php", "<?php ?>")
+		write("m/c.asp", "' Response.Status = \"500\"\n<%-- response.sendError(500) --%>\n<!-- Response.Status = \"400\" -->\nResponse.Status = \"403\"\n")
+		write("m/page.html", `<form action="m/a.php"><a href="m/b.php">go</a></form>`+"\n"+`Response.Redirect("m/c.asp")`+"\n")
+
+		out, err := code(t, &Tool{Legacy: root}, "legacy", map[string]any{"path": "m", "rejects": true})
+		if err != nil {
+			t.Fatalf("legacy error: %v", err)
+		}
+		for _, want := range []string{
+			"a.php <- m/page.html:1 form",
+			"b.php <- m/page.html:1 link",
+			"c.asp <- m/page.html:2 redirect",
+			`4: Response.Status = "403"`,
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("lacks %q:\n%s", want, out)
+			}
+		}
+		for _, forbid := range []string{"1: ' Response.Status", "2: <%--", "3: <!--"} {
+			if strings.Contains(out, forbid) {
+				t.Errorf("commented reject should be skipped (%q):\n%s", forbid, out)
+			}
+		}
+	})
+}

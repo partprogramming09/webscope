@@ -907,7 +907,7 @@ func pyTables(realRoot, file string) []string {
 
 var (
 	djangoAppNameRe = regexp.MustCompile(`(?m)^\s*app_name\s*=\s*['"]([^'"]+)['"]`)
-	djangoKwNameRe  = regexp.MustCompile(`\bname\s*=\s*['"]([^'"]+)['"]`)
+	djangoKwNameRe  = regexp.MustCompile(`^\s*name\s*=\s*['"]([^'"]+)['"]\s*$`)
 )
 
 // djangoPathName extracts the route name from path()/re_path() trailing arguments, prefixed with app_name: when set.
