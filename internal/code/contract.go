@@ -41,13 +41,23 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	routes := back.Routes(files, fsx.Lines{})
-	if back.Name() == "express" {
+	var routes []backRoute
+	switch back.Name() {
+	case "express":
 		routes = expressRoutes(root, files)
+	case "django":
+		routes, _ = djangoRoutesCapped(root, files)
+	case "fastapi":
+		routes, _ = fastapiRoutesCapped(root, files)
+	default:
+		routes = back.Routes(files, fsx.Lines{})
 	}
 	route, ok := pickRoute(routes, method, path)
 	if !ok {
-		return "", fmt.Errorf("no route %s %s in the %s of the backend; map_back {query: %q} lists the routes near it", method, echo(path), routeFiles(back), path)
+		if strings.HasPrefix(back.Name(), "laravel") {
+			return "", fmt.Errorf("no route %s %s in the %s of the backend; map_back {query: %q} lists the routes near it", method, echo(path), routeFiles(back), path)
+		}
+		return "", fmt.Errorf("no route %s %s in the backend routes (map_back); map_back {query: %q} lists the routes near it", method, echo(path), path)
 	}
 	var out []string
 	var rs ruleSet
@@ -89,7 +99,14 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 		}
 		out = append(out, fmt.Sprintf("rules %s  %s: %d keys, %d required", rs.source, relTo(root, rs.file), len(rs.rules), req))
 		if !rs.literal {
-			out = append(out, "incomplete: the rules are not a plain [ … ] (array_merge, parent::rules(), +): keys may be missing, so «sent, not in rules» is left out")
+			switch {
+			case isPyBack(back):
+				out = append(out, "incomplete: the rules are not all declared statically (serializer or model built at run time): keys may be missing, so «sent, not in rules» is left out")
+			case isNodeBack(back):
+				out = append(out, "incomplete: the rules are not all declared statically (schema or DTO built at run time): keys may be missing, so «sent, not in rules» is left out")
+			default:
+				out = append(out, "incomplete: the rules are not a plain [ … ] (array_merge, parent::rules(), +): keys may be missing, so «sent, not in rules» is left out")
+			}
 		}
 	}
 	return capOutHint(strings.Join(append(out, c.frontSide(routes, route, rs)...), "\n"), "the front calls that did not fit are left out"), nil
@@ -99,7 +116,7 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 func pickRoute(routes []backRoute, method, path string) (backRoute, bool) {
 	var fit []backRoute
 	for _, r := range routes {
-		if (r.method == method || method == "PATCH" && r.method == "PUT") && uriFits(r.uri, path) {
+		if (r.method == method || r.method == "ANY" || method == "PATCH" && r.method == "PUT") && uriFits(r.uri, path) {
 			fit = append(fit, r)
 		}
 	}
@@ -107,6 +124,9 @@ func pickRoute(routes []backRoute, method, path string) (backRoute, bool) {
 		return backRoute{}, false
 	}
 	sort.SliceStable(fit, func(i, j int) bool {
+		if a, b := fit[i].method == "ANY", fit[j].method == "ANY"; a != b {
+			return !a
+		}
 		if a, b := strings.Count(fit[i].uri, "{"), strings.Count(fit[j].uri, "{"); a != b {
 			return a < b
 		}

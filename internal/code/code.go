@@ -210,14 +210,19 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 	all := fsx.Lines{}
 	var b strings.Builder
 	if only == "" {
-		used, models := tableFiles(table, files, all)
+		back := c.stack().Back
+		var used, models []string
+		if isPyBack(back) {
+			used, models = pyTableFiles(table, files, all)
+		} else {
+			used, models = tableFiles(table, files, all)
+		}
 		if len(used) == 0 {
 			return "", fmt.Errorf("no backend file uses the table %s", table)
 		}
 		files = used
-		back := c.stack().Back
 		m := strings.Join(models, ", ")
-		if isNodeBack(back) {
+		if isNodeBack(back) || isPyBack(back) {
 			if m == "" {
 				m = "(no model found; files that name the table)"
 			}
@@ -236,8 +241,11 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 	}
 	q := regexp.QuoteMeta(col)
 	pat := `['"` + "`" + `]` + q + `['"` + "`" + `]|->` + q + `\b`
-	if back := c.stack().Back; !back.Exact() || back.Name() == "express" || back.Name() == "nest" {
+	if back := c.stack().Back; !back.Exact() || isNodeBack(back) || isPyBack(back) {
 		pat += `|\.` + q + `\b`
+		if isPyBack(back) {
+			pat += `|\b` + q + `\s*=`
+		}
 	}
 	hits := fsx.Grep(regexp.MustCompile(pat), files, all)
 	per := map[string][]fsx.Hit{}

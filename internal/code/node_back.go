@@ -26,7 +26,8 @@ func (nestBack) Name() string      { return "nest" }
 func (nestBack) Exact() bool       { return true }
 func (nestBack) Exts() []string    { return []string{".js", ".mjs", ".cjs", ".ts"} }
 
-func isNodeBack(b Backend) bool { return b.Name() == "express" || b.Name() == "nest" }
+func isNodeBack(b Backend) bool   { return b.Name() == "express" || b.Name() == "nest" }
+func isDirectBack(b Backend) bool { return isNodeBack(b) || isPyBack(b) }
 func isNodeSource(f string) bool {
 	b := strings.ToLower(filepath.Base(f))
 	if strings.HasSuffix(b, ".d.ts") || strings.Contains(b, ".spec.") || strings.Contains(b, ".test.") || strings.Contains(b, ".e2e-spec.") {
@@ -172,17 +173,67 @@ func joinPrefix(a, b string) string {
 	return strings.Trim(strings.Trim(a, "/")+"/"+strings.Trim(b, "/"), "/")
 }
 
+// parenIndex maps each '(' byte offset in a text to its matching ')' byte offset.
+type parenIndex map[int]int
+
+// indexParens matches all '(' and ')' in text in a single linear pass, respecting quotes and backslash escapes.
+func indexParens(text string) parenIndex {
+	closeOf := make(parenIndex)
+	var stack []int
+	var quote byte
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(text) {
+				i++
+				continue
+			}
+			if ch == quote || (ch == '\n' && quote != '`') {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if n := len(stack); n > 0 {
+				closeOf[stack[n-1]] = i
+				stack = stack[:n-1]
+			}
+		}
+	}
+	return closeOf
+}
+
+// block returns the substring inside the matching ( ... ) starting at openIdx, plus the index after ')'.
+func (p parenIndex) block(text string, openIdx int) (string, int, bool) {
+	closeIdx, ok := p[openIdx]
+	if !ok || openIdx < 0 || closeIdx <= openIdx || closeIdx >= len(text) {
+		return "", 0, false
+	}
+	return text[openIdx+1 : closeIdx], closeIdx + 1, true
+}
+
+const maxParenScan = 64 * 1024 // bytes scanned forward from '(' before giving up
+
 // parenBlock returns the substring inside the matching ( ... ) starting at openIdx, plus the index after ')'.
 func parenBlock(text string, openIdx int) (string, int, bool) {
 	if openIdx < 0 || openIdx >= len(text) || text[openIdx] != '(' {
 		return "", 0, false
 	}
+	limit := len(text)
+	if limit > openIdx+maxParenScan {
+		limit = openIdx + maxParenScan
+	}
 	depth := 0
 	var quote byte
-	for i := openIdx; i < len(text); i++ {
+	for i := openIdx; i < limit; i++ {
 		ch := text[i]
 		if quote != 0 {
-			if ch == '\\' && i+1 < len(text) {
+			if ch == '\\' && i+1 < limit {
 				i++
 				continue
 			}
@@ -261,6 +312,7 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 	texts := map[string]string{}
 	type mount struct{ prefix, target string }
 	mounts, mounted := map[string][]mount{}, map[string]bool{}
+	parens := map[string]parenIndex{}
 	for _, f := range files {
 		if !isNodeSource(f) {
 			continue
@@ -270,9 +322,11 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			continue
 		}
 		texts[f] = src
+		pIdx := indexParens(src)
+		parens[f] = pIdx
 		imp := nodeImports(realRoot, f, src)
 		for _, loc := range expressUseStartRe.FindAllStringIndex(src, -1) {
-			argsBody, _, ok := parenBlock(src, loc[1]-1)
+			argsBody, _, ok := pIdx.block(src, loc[1]-1)
 			if !ok {
 				continue
 			}
@@ -360,12 +414,13 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		}
 
 		// 2) Direct verb calls (supports multiline calls and any router identifier, requires leading "/").
+		pIdx := parens[f]
 		for _, m := range expressVerbStartRe.FindAllStringSubmatchIndex(text, -1) {
 			openIdx := strings.IndexByte(text[m[0]:m[1]], '(')
 			if openIdx < 0 {
 				continue
 			}
-			argsBody, _, ok := parenBlock(text, m[0]+openIdx)
+			argsBody, _, ok := pIdx.block(text, m[0]+openIdx)
 			if !ok {
 				continue
 			}
@@ -641,9 +696,14 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 	}
 	var routes []backRoute
 	capped := false
-	if st.Back.Name() == "express" {
+	switch st.Back.Name() {
+	case "express":
 		routes, capped = expressRoutesCapped(root, files)
-	} else {
+	case "django":
+		routes, capped = djangoRoutesCapped(root, files)
+	case "fastapi":
+		routes, capped = fastapiRoutesCapped(root, files)
+	default:
 		routes = st.Back.Routes(files, fsx.Lines{})
 	}
 	mods, names := map[string]*frontModule{}, []string(nil)
@@ -661,7 +721,11 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 			calls[method+" "+callKey(url)] = append(calls[method+" "+callKey(url)], filepath.ToSlash(filepath.Join(frontRel, where)))
 		}
 	}
-	pmap, tableCache := prismaMaps(root), map[string][]string{}
+	var pmap map[string]string
+	if isNodeBack(st.Back) {
+		pmap = prismaMaps(root)
+	}
+	tableCache := map[string][]string{}
 	out := []string{fmt.Sprintf("Backend of «%s»: routes found in the backend (%s adapter). Next: read the file at the line.", echo(query), st.Back.Name())}
 	if capped {
 		out = append(out, fmt.Sprintf("route walk stopped at %d routes", len(routes)))
@@ -688,7 +752,11 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 		out = append(out, l)
 		tables, cached := tableCache[file]
 		if !cached {
-			tables = nodeTables(root, file, pmap)
+			if isPyBack(st.Back) {
+				tables = pyTables(root, file)
+			} else {
+				tables = nodeTables(root, file, pmap)
+			}
 			tableCache[file] = tables
 		}
 		if len(tables) > 0 {

@@ -2,6 +2,25 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.39 — 2026-12-11
+
+**`contract`, `flows` and `cases` read DRF serializers and Pydantic models.**
+
+- **Django (`py_contract.go`).** Follows `serializer_class = XSerializer` or `XSerializer(data=request.data)` in CBVs, ViewSets and function views to the serializer class under `WEBSCOPE_BACKEND`, reading declared `serializers.*Field(required=False, allow_null=True)` fields and `ModelSerializer` `Meta.fields` (marking undeclared `Meta.fields` and `fields='__all__'` as `literal=false`).
+- **FastAPI (`py_contract.go`).** Reads the handler's Pydantic `BaseModel` parameter (local or imported under `WEBSCOPE_BACKEND`), including one level of local `BaseModel` inheritance; marks `Optional[…]`, `X | None` and defaulted fields as optional, and `Optional[…]`/`| None` as nullable.
+- **`contract` dispatch.** Passes `root` to `djangoRoutesCapped` and `fastapiRoutesCapped` and matches `ANY` routes in `pickRoute` (only when no exact-method route fits); non-Laravel missing-route and incomplete-rule notices no longer cite Laravel (`Routes/*.php`, `array_merge`, `parent::rules()`).
+- **Review fixes.** FastAPI multiline decorators, docstring-safe scanning, and per-variable `include_router` prefixes (`APIRouter(prefix=)` applies only when the router is defined in the same file as its decorators); Django `include(router.urls)`/`include((router.urls, 'ns'))`/`include(var)` without ghost routes, `<X>Router(` guard on `.register(`, `@require_GET`/`@require_POST`/`@require_http_methods` and DRF generic views, `consumers` resolving Django/SQLAlchemy models, `pyTables` ignoring comments/docstrings and `models/` subpackages, DRF `read_only=True`/`default=`, `isPySource` skipping `conftest.py`/`settings*.py`, exact `django`/`fastapi` package detection in `Detect` (ignoring comments/descriptions), and DoS caps (`indexParens` linear paren matching, per-walk import/index cache, and `pyTables` last-file cache).
+- Checked: `TestPyContract`, `TestPyFlowsAndCases`, `TestPyReviewFindings`, `go vet`, `gofmt`, `go test -race`.
+
+## 0.7.38 — 2026-12-11
+
+**`django` and `fastapi` exact backend adapters in `map_back`, `consumers` and `fields`.** Django and FastAPI backends no longer fall back to the generic estimate.
+
+- **Detection and selection (`stack.go`).** `Detect` returns exact adapters `django` (`manage.py` or `django` in `pyproject.toml`/`requirements.txt`) and `fastapi` (`fastapi` in `pyproject.toml`/`requirements.txt`); `WEBSCOPE_STACK` accepts both on the backend side; `flask` remains generic.
+- **`map_back` output.** For `django` and `fastapi`, `map_back` prints the routes without `(estimate)`, names the adapter in the header (`django adapter` / `fastapi adapter`), resolves `include('mod.urls')` and `include_router(..., prefix=...)` prefixes with cycle guard, `EvalSymlinks` containment and route/visit caps (`maxPyRoutes`/`maxPyVisits`), reads DRF `router.register` (`ModelViewSet` and `ReadOnlyModelViewSet`), `@api_view`, class-based view methods, `APIRouter(prefix=...)`, and prints `  tables: …` per route from Django `models.Model` (`<app>_<model>` or `Meta.db_table`), SQLAlchemy `__tablename__` and SQLModel. Output for `laravel-*`, `express`, `nest` and `generic` is unchanged.
+- **`consumers` and `fields`.** Search `.py` (skipping `test_*.py`, `*_test.py`, `tests/`, `migrations/` in route scanning) and match `.column` and `column=` patterns for `django` and `fastapi`.
+- Checked: `TestPyMapBackFixtures`, `TestPyBackEdgeCases`, `TestDetectStack`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.37 — 2026-12-11
 
 **`contract`, `flows` and `cases` read Nest DTOs and Express zod schemas.**
