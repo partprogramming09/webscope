@@ -20,7 +20,15 @@ func (angularStd) Exact() bool  { return true }
 func (angularStd) Modules(base string) (map[string]*frontModule, []string, error) {
 	prefixes := angularChildPrefixes(base)
 	return stdModules(base, func(rel, text string) []frontRoute {
-		return angularRoutesWithPrefix(rel, text, prefixes[rel])
+		ps := prefixes[rel]
+		if len(ps) == 0 {
+			return angularRoutesWithPrefix(rel, text, "")
+		}
+		var out []frontRoute
+		for _, p := range ps {
+			out = append(out, angularRoutesWithPrefix(rel, text, p)...)
+		}
+		return out
 	})
 }
 
@@ -32,11 +40,146 @@ var (
 	angularLoadChildren = regexp.MustCompile(`\bloadChildren\s*:[\s\S]*?import\(\s*['"]([^'"]+)['"]\s*\)`)
 )
 
-const maxAngularChildDepth = 16
+const (
+	maxAngularChildDepth    = 16
+	maxAngularChildPrefixes = 32
+	maxAngularEntryBytes    = 64 << 10
+)
 
 type angularParentEdge struct {
 	parentRel string
 	seg       string
+}
+
+type angularEntry struct {
+	pathPos  int
+	rawPath  string
+	localSeg string
+	hasPar   bool
+	seg      string
+}
+
+// angularScanBraces maps each '{' to its matching '}' (skipping JS/TS strings and comments) and records the enclosing '{' for each path: match in one O(N) pass.
+func angularScanBraces(text string, paths [][]int) ([]int, map[int]int) {
+	enclosing := make([]int, len(paths))
+	closeOf := map[int]int{}
+	var openStack []int
+	pi := 0
+	record := func(pos int) {
+		for pi < len(paths) && paths[pi][0] <= pos {
+			if len(openStack) > 0 {
+				enclosing[pi] = openStack[len(openStack)-1]
+			} else {
+				enclosing[pi] = -1
+			}
+			pi++
+		}
+	}
+	n := len(text)
+	for i := 0; i < n; i++ {
+		record(i)
+		c := text[i]
+		switch c {
+		case '\'', '"', '`':
+			quote := c
+			for i++; i < n; i++ {
+				if text[i] == '\\' {
+					i++
+					continue
+				}
+				if text[i] == quote {
+					break
+				}
+			}
+		case '/':
+			if i+1 < n && text[i+1] == '/' {
+				for i += 2; i < n && text[i] != '\n'; i++ {
+				}
+			} else if i+1 < n && text[i+1] == '*' {
+				for i += 2; i+1 < n && !(text[i] == '*' && text[i+1] == '/'); i++ {
+				}
+				i++
+			}
+		case '{':
+			openStack = append(openStack, i)
+		case '}':
+			if len(openStack) > 0 {
+				openPos := openStack[len(openStack)-1]
+				openStack = openStack[:len(openStack)-1]
+				closeOf[openPos] = i
+			}
+		}
+	}
+	for pi < len(paths) {
+		enclosing[pi] = -1
+		pi++
+	}
+	return enclosing, closeOf
+}
+
+// angularEntries extracts non-wildcard, non-redirect route entries bounded by their closing '}' (up to maxAngularEntryBytes), inheriting inline children prefixes.
+func angularEntries(text string) []angularEntry {
+	paths := angularPath.FindAllStringSubmatchIndex(text, -1)
+	if len(paths) == 0 {
+		return nil
+	}
+	enclosing, closeOf := angularScanBraces(text, paths)
+	type parentFrame struct {
+		closePos int
+		seg      string
+	}
+	var parentStack []parentFrame
+	out := make([]angularEntry, 0, len(paths))
+	for i, m := range paths {
+		for len(parentStack) > 0 && m[0] > parentStack[len(parentStack)-1].closePos {
+			parentStack = parentStack[:len(parentStack)-1]
+		}
+		closePos := -1
+		if enclosing[i] >= 0 {
+			if cp, ok := closeOf[enclosing[i]]; ok && cp > m[0] {
+				closePos = cp
+			}
+		}
+		end := len(text)
+		if closePos > m[0] {
+			end = closePos + 1
+			if i+1 < len(paths) && paths[i+1][0] < end {
+				end = paths[i+1][0]
+			}
+		} else if i+1 < len(paths) {
+			end = paths[i+1][0]
+		}
+		seg := text[m[0]:min(end, m[0]+maxAngularEntryBytes)]
+		rawPath := text[m[2]:m[3]]
+		if rawPath == "**" || angularRedirect.MatchString(seg) {
+			continue
+		}
+		trimmed := strings.Trim(rawPath, "/")
+		hasPar := len(parentStack) > 0
+		localSeg := trimmed
+		if hasPar {
+			par := parentStack[len(parentStack)-1].seg
+			switch {
+			case par == "":
+				localSeg = trimmed
+			case trimmed == "":
+				localSeg = par
+			default:
+				localSeg = par + "/" + trimmed
+			}
+		}
+		out = append(out, angularEntry{
+			pathPos:  m[0],
+			rawPath:  rawPath,
+			localSeg: localSeg,
+			hasPar:   hasPar,
+			seg:      seg,
+		})
+		if closePos > m[0] {
+			parentStack = append(parentStack, parentFrame{closePos: closePos, seg: localSeg})
+		}
+	}
+	return out
 }
 
 // angularRouterFile requires @angular/router or an explicit router bootstrap call so unrelated files mentioning "Routes" are ignored.
@@ -47,8 +190,8 @@ func angularRouterFile(text string) bool {
 		strings.Contains(text, "provideRouter")
 }
 
-// angularChildPrefixes maps each lazy-loaded child route file (relative to base) to its chained parent path prefix.
-func angularChildPrefixes(base string) map[string]string {
+// angularChildPrefixes maps each lazy-loaded child route file (relative to base) to its chained parent path prefixes.
+func angularChildPrefixes(base string) map[string][]string {
 	if real, err := filepath.EvalSymlinks(base); err == nil {
 		base = real
 	}
@@ -76,8 +219,8 @@ func angularChildPrefixes(base string) map[string]string {
 }
 
 // resolveAngularChildPrefixes extracts loadChildren edges from in-memory .ts files and chains parent prefixes with cycle protection.
-func resolveAngularChildPrefixes(tsFiles map[string]string) map[string]string {
-	edges := map[string]angularParentEdge{}
+func resolveAngularChildPrefixes(tsFiles map[string]string) map[string][]string {
+	edges := map[string][]angularParentEdge{}
 	rels := make([]string, 0, len(tsFiles))
 	for rel := range tsFiles {
 		rels = append(rels, rel)
@@ -88,54 +231,67 @@ func resolveAngularChildPrefixes(tsFiles map[string]string) map[string]string {
 		if !angularRouterFile(text) {
 			continue
 		}
-		paths := angularPath.FindAllStringSubmatchIndex(text, -1)
-		for i, m := range paths {
-			p := strings.Trim(text[m[2]:m[3]], "/")
-			if p == "**" {
-				continue
-			}
-			end := len(text)
-			if i+1 < len(paths) {
-				end = paths[i+1][0]
-			}
-			seg := text[m[0]:min(end, m[0]+400)]
-			if angularRedirect.MatchString(seg) {
-				continue
-			}
-			lc := angularLoadChildren.FindStringSubmatch(seg)
+		for _, ent := range angularEntries(text) {
+			lc := angularLoadChildren.FindStringSubmatch(ent.seg)
 			if lc == nil {
 				continue
 			}
 			target := resolveAngularImport(rel, lc[1], tsFiles)
 			if target != "" && target != rel {
-				if _, exists := edges[target]; !exists {
-					edges[target] = angularParentEdge{parentRel: rel, seg: p}
+				edge := angularParentEdge{parentRel: rel, seg: ent.localSeg}
+				if !slices.Contains(edges[target], edge) {
+					edges[target] = append(edges[target], edge)
 				}
 			}
 		}
 	}
-	prefixes := make(map[string]string, len(edges))
+	prefixes := make(map[string][]string, len(edges))
 	for child := range edges {
-		var segs []string
-		visited := map[string]bool{child: true}
-		cur := child
-		for depth := 0; depth < maxAngularChildDepth; depth++ {
-			e, ok := edges[cur]
-			if !ok {
-				break
+		var found []string
+		seen := map[string]bool{}
+		addPrefix := func(segs []string) {
+			if len(segs) == 0 || len(found) >= maxAngularChildPrefixes {
+				return
 			}
-			if e.seg != "" {
-				segs = append(segs, e.seg)
+			rev := slices.Clone(segs)
+			slices.Reverse(rev)
+			p := strings.Join(rev, "/")
+			if !seen[p] {
+				seen[p] = true
+				found = append(found, p)
 			}
-			if visited[e.parentRel] {
-				break
-			}
-			visited[e.parentRel] = true
-			cur = e.parentRel
 		}
-		if len(segs) > 0 {
-			slices.Reverse(segs)
-			prefixes[child] = strings.Join(segs, "/")
+		var walk func(cur string, visited map[string]bool, depth int, segs []string)
+		walk = func(cur string, visited map[string]bool, depth int, segs []string) {
+			if len(found) >= maxAngularChildPrefixes {
+				return
+			}
+			if depth >= maxAngularChildDepth {
+				addPrefix(segs)
+				return
+			}
+			es := edges[cur]
+			if len(es) == 0 {
+				addPrefix(segs)
+				return
+			}
+			for _, e := range es {
+				nextSegs := segs
+				if e.seg != "" {
+					nextSegs = append(slices.Clone(segs), e.seg)
+				}
+				if visited[e.parentRel] {
+					addPrefix(nextSegs)
+					continue
+				}
+				visited[e.parentRel] = true
+				walk(e.parentRel, visited, depth+1, nextSegs)
+				delete(visited, e.parentRel)
+			}
+		}
+		walk(child, map[string]bool{child: true}, 0, nil)
+		if len(found) > 0 {
+			prefixes[child] = found
 		}
 	}
 	return prefixes
@@ -164,31 +320,23 @@ func angularRoutes(rel, text string) []frontRoute {
 }
 
 // angularRoutesWithPrefix reads route objects and prepends prefix (from a parent loadChildren entry) when present.
-// Wildcard ('**') and redirectTo entries are skipped; each route reads its view only from its own slice (up to the next path:, at most 400 bytes).
+// Wildcard ('**') and redirectTo entries are skipped; each route reads its view from its own object slice (bounded by '}', at most maxAngularEntryBytes).
 func angularRoutesWithPrefix(rel, text, prefix string) []frontRoute {
 	if !angularRouterFile(text) {
 		return nil
 	}
-	paths := angularPath.FindAllStringSubmatchIndex(text, -1)
-	if len(paths) == 0 {
+	entries := angularEntries(text)
+	if len(entries) == 0 {
 		return nil
 	}
 	var out []frontRoute
 	line, pos := 1, 0 // incremental line count keeps hostile files O(N) instead of O(N^2)
-	for i, m := range paths {
-		line += strings.Count(text[pos:m[0]], "\n")
-		pos = m[0]
-		p := text[m[2]:m[3]]
-		if p == "**" {
-			continue
-		}
-		end := len(text)
-		if i+1 < len(paths) {
-			end = paths[i+1][0]
-		}
-		seg := text[m[0]:min(end, m[0]+400)]
-		if angularRedirect.MatchString(seg) {
-			continue
+	for _, ent := range entries {
+		line += strings.Count(text[pos:ent.pathPos], "\n")
+		pos = ent.pathPos
+		p := ent.rawPath
+		if ent.hasPar {
+			p = ent.localSeg
 		}
 		if prefix != "" {
 			if p == "" {
@@ -202,7 +350,7 @@ func angularRoutesWithPrefix(rel, text, prefix string) []frontRoute {
 		out = append(out, frontRoute{
 			path: p,
 			name: "-",
-			view: angularView(seg),
+			view: angularView(ent.seg),
 			at:   fmt.Sprintf("%s:%d", rel, line),
 		})
 	}

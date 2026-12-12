@@ -1,6 +1,8 @@
 package code
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +39,15 @@ func TestAngularRoutesEdges(t *testing.T) {
 					{ path: ':id', component: DetailComponent },
 				] },
 			])`,
-			want: []string{"admin -> AdminLayout", "/ -> DashboardComponent", ":id -> DetailComponent"},
+			want: []string{"admin -> AdminLayout", "admin -> DashboardComponent", "admin/:id -> DetailComponent"},
+		},
+		{
+			name: "entry wider than 400 bytes keeps component",
+			src: `import { Routes } from '@angular/router';
+			export const routes: Routes = [
+				{ path: 'long', ` + strings.Repeat("data: { a: 1 }, ", 60) + `component: LongComponent },
+			];`,
+			want: []string{"long -> LongComponent"},
 		},
 		{
 			name: "wildcard and redirectTo omitted",
@@ -68,7 +78,7 @@ func TestAngularLoadChildrenPrefixes(t *testing.T) {
 	cases := []struct {
 		name  string
 		files map[string]string
-		want  map[string]string
+		want  map[string][]string
 	}{
 		{
 			name: "missing .ts target is ignored",
@@ -76,7 +86,7 @@ func TestAngularLoadChildrenPrefixes(t *testing.T) {
 				"src/app/app.routes.ts": `import { Routes } from '@angular/router';
 export const routes: Routes = [{ path: 'orders', loadChildren: () => import('./missing.routes').then(m => m.R) }];`,
 			},
-			want: map[string]string{},
+			want: map[string][]string{},
 		},
 		{
 			name: "loadChildren cycle a -> b -> a terminates",
@@ -86,9 +96,9 @@ export const A: Routes = [{ path: 'a', loadChildren: () => import('./b.routes').
 				"src/app/b.routes.ts": `import { Routes } from '@angular/router';
 export const B: Routes = [{ path: 'b', loadChildren: () => import('./a.routes').then(m => m.A) }];`,
 			},
-			want: map[string]string{
-				"src/app/a.routes.ts": "a/b",
-				"src/app/b.routes.ts": "b/a",
+			want: map[string][]string{
+				"src/app/a.routes.ts": {"a/b"},
+				"src/app/b.routes.ts": {"b/a"},
 			},
 		},
 	}
@@ -99,8 +109,8 @@ export const B: Routes = [{ path: 'b', loadChildren: () => import('./a.routes').
 				t.Fatalf("got %v, want %v", got, c.want)
 			}
 			for k, w := range c.want {
-				if got[k] != w {
-					t.Errorf("prefix[%q] = %q, want %q", k, got[k], w)
+				if !slices.Equal(got[k], w) {
+					t.Errorf("prefix[%q] = %v, want %v", k, got[k], w)
 				}
 			}
 		})
@@ -157,4 +167,107 @@ func TestAngularRoutesHostile40kLines(t *testing.T) {
 	if len(got) != 40000 {
 		t.Errorf("got %d routes, want 40000", len(got))
 	}
+}
+
+func TestAngularModulesChildrenAndMultiParent(t *testing.T) {
+	writeFiles := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		dir := t.TempDir()
+		for rel, content := range files {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	collectPaths := func(t *testing.T, dir string) []string {
+		t.Helper()
+		mods, _, err := (angularStd{}).Modules(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range mods {
+			for _, r := range m.routes {
+				out = append(out, r.path+" -> "+r.view)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	t.Run("inline children with component and loadChildren", func(t *testing.T) {
+		dir := writeFiles(t, map[string]string{
+			"src/app/app.routes.ts": `import { Routes } from '@angular/router';
+export const routes: Routes = [
+	{ path: 'admin', component: AdminLayout, children: [
+		{ path: 'users', component: UsersComponent },
+		{ path: 'orders', loadChildren: () => import('./orders.routes').then(m => m.ORDERS_ROUTES) },
+	] },
+];`,
+			"src/app/orders.routes.ts": `import { Routes } from '@angular/router';
+export const ORDERS_ROUTES: Routes = [
+	{ path: '', component: OrdersListComponent },
+	{ path: ':id', component: OrderDetailComponent },
+];`,
+		})
+		got := collectPaths(t, dir)
+		for _, want := range []string{
+			"admin -> AdminLayout",
+			"admin/users -> UsersComponent",
+			"/admin/orders -> OrdersListComponent",
+			"/admin/orders/:id -> OrderDetailComponent",
+		} {
+			if !slices.Contains(got, want) {
+				t.Errorf("missing %q in %v", want, got)
+			}
+		}
+	})
+
+	t.Run("same child loaded from two parents gets both prefixes", func(t *testing.T) {
+		dir := writeFiles(t, map[string]string{
+			"src/app/app.routes.ts": `import { Routes } from '@angular/router';
+export const routes: Routes = [
+	{ path: 'orders', loadChildren: () => import('./orders.routes').then(m => m.ORDERS_ROUTES) },
+	{ path: 'shop', loadChildren: () => import('./orders.routes').then(m => m.ORDERS_ROUTES) },
+];`,
+			"src/app/orders.routes.ts": `import { Routes } from '@angular/router';
+export const ORDERS_ROUTES: Routes = [
+	{ path: '', component: OrdersListComponent },
+	{ path: ':id', component: OrderDetailComponent },
+];`,
+		})
+		got := collectPaths(t, dir)
+		for _, want := range []string{
+			"/orders -> OrdersListComponent",
+			"/orders/:id -> OrderDetailComponent",
+			"/shop -> OrdersListComponent",
+			"/shop/:id -> OrderDetailComponent",
+		} {
+			if !slices.Contains(got, want) {
+				t.Errorf("missing %q in %v", want, got)
+			}
+		}
+	})
+
+	t.Run("loadChildren wider than 400 bytes keeps prefix", func(t *testing.T) {
+		dir := writeFiles(t, map[string]string{
+			"src/app/app.routes.ts": `import { Routes } from '@angular/router';
+export const routes: Routes = [
+	{ path: 'wide', ` + strings.Repeat("data: { a: 1 }, ", 60) + `loadChildren: () => import('./orders.routes').then(m => m.ORDERS_ROUTES) },
+];`,
+			"src/app/orders.routes.ts": `import { Routes } from '@angular/router';
+export const ORDERS_ROUTES: Routes = [
+	{ path: '', component: OrdersListComponent },
+];`,
+		})
+		got := collectPaths(t, dir)
+		if !slices.Contains(got, "/wide -> OrdersListComponent") {
+			t.Errorf("missing %q in %v", "/wide -> OrdersListComponent", got)
+		}
+	})
 }

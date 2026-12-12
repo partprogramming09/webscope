@@ -158,14 +158,14 @@ func Detect(root string) Found {
 		return Found{"nuxt", "nuxt", "package.json nuxt"}
 	case deps["react"]:
 		return Found{"react", "react", "package.json react"}
-	case deps["@angular/core"]:
-		return Found{"angular", "angular", "package.json @angular/core"}
 	case deps["vue"] && has("src/modules"):
 		return Found{"vue-modules", "vue-modules", "package.json vue+src/modules"}
 	case deps["@nestjs/core"]:
 		return Found{"nest", "nest", "package.json @nestjs/core"}
 	case deps["express"]:
 		return Found{"express", "express", "package.json express"}
+	case deps["@angular/core"]:
+		return Found{"angular", "angular", "package.json @angular/core"}
 	}
 	for _, m := range nodeMarkers {
 		if deps[m.dep] {
@@ -292,6 +292,9 @@ func resolve(root, force, native string, exact ...string) (adapter, by string) {
 	case slices.Contains(exact, f.Adapter):
 		return f.Adapter, f.By
 	case f.Adapter != "":
+		if slices.Contains(exact, "angular") && npmDeps(root)["@angular/core"] {
+			return "angular", "package.json @angular/core"
+		}
 		// an exact adapter of the other side (a Node backend with react in its package.json): this side reads it as generic
 		return "generic", f.By + " (" + f.Label + ", no exact adapter on this side: generic)"
 	}
