@@ -11,7 +11,7 @@ Only `WEBSCOPE_DB_URL` is needed to start (`query`). The others switch on the re
 - `WEBSCOPE_DB_URL`: `mysql://user:password@host:port/db`, `postgres://user:password@host:port/db`, `sqlserver://user:password@host:1433?database=db` or `sqlite:///path/file.db`. Enables `query`, `check` and `code fields`.
 - `WEBSCOPE_APP_URL`: the address of the tab to test, exactly as the browser writes it (scheme, host and port). `page` needs it, and it needs the Claude in Chrome extension. When the old and the new app answer on different addresses, list them separated by commas (`http://localhost:8088,http://demo.localhost:5173`): the helper then works in a tab of any of them and the requests of all of them are kept together. For an app that starts on whatever port is free, write `http://localhost:*` or `http://127.0.0.1:*` (any port of that host, no other host takes a wildcard; you write it here, the agent cannot add origins).
 - `WEBSCOPE_BACKEND`: the folder with the project's PHP. `code` uses it.
-- `WEBSCOPE_FRONT`: the folder of the Vue front (its `src/modules` is read if it exists). `code map`, `map_back` and `contract` use it.
+- `WEBSCOPE_FRONT`: the folder of the frontend (exact adapters for `vue-modules`, `vue-std`, `react`, `next`, `nuxt` and `angular`; others use `generic`). `code map`, `map_back` and `contract` use it.
 - `WEBSCOPE_LEGACY`: the folder of the legacy PHP (the one that holds the module folders, for example `public_html`). `code legacy` reads it; it never leaves it, follows no link and opens no `.env*`.
 - `WEBSCOPE_TENANT_QUERY`: a tenant lookup other than Hyn Tenancy's (see «The query tool» below).
 - `WEBSCOPE_DOWNLOADS`: the folder Chrome saves files to, for `page download` (default `~/Downloads`).

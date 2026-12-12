@@ -16,7 +16,7 @@ func TestDetectStack(t *testing.T) {
 		{"nest", "nest", "nest"},
 		{"react", "react", "react"},
 		{"next", "next", "next"},
-		{"angular", "generic", "angular"},
+		{"angular", "angular", "angular"},
 		{"nuxt", "nuxt", "nuxt"},
 		{"django", "django", "django"},
 		{"fastapi", "fastapi", "fastapi"},
@@ -52,6 +52,7 @@ func TestDetectStackFromEnv(t *testing.T) {
 		{"generic/react", "generic", "react", ""},
 		{"generic/next", "generic", "next", ""},
 		{"generic/nuxt", "generic", "nuxt", ""},
+		{"generic/angular", "generic", "angular", ""},
 		{"bogus", "laravel-modules", "vue-modules", "bogus"},
 	}
 	for _, c := range cases {
@@ -83,5 +84,32 @@ func TestResolveOtherSideAdapterIsGeneric(t *testing.T) {
 		if got, by := resolve(d, "", c.native, c.exact...); got != "generic" {
 			t.Errorf("resolve(%s) = %s (%s), want generic", c.deps, got, by)
 		}
+	}
+}
+
+func TestAngularWithNodeBackend(t *testing.T) {
+	t.Setenv("WEBSCOPE_STACK", "")
+	cases := []struct {
+		name     string
+		deps     string
+		wantBack string
+	}{
+		{"angular+nest", `{"dependencies":{"@angular/core":"18","@nestjs/core":"10"}}`, "nest"},
+		{"angular+express", `{"dependencies":{"@angular/core":"18","express":"4"}}`, "express"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := t.TempDir()
+			if err := os.WriteFile(filepath.Join(d, "package.json"), []byte(c.deps), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s := (&Tool{Backend: d, Front: d}).stack()
+			if s.Back.Name() != c.wantBack {
+				t.Errorf("Back = %s (%s), want %s", s.Back.Name(), s.BackBy, c.wantBack)
+			}
+			if s.Front.Name() != "angular" {
+				t.Errorf("Front = %s (%s), want angular", s.Front.Name(), s.FrontBy)
+			}
+		})
 	}
 }

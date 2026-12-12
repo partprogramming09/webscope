@@ -13,14 +13,16 @@ type call struct {
 }
 
 var (
-	genericFetch  = regexp.MustCompile("\\b(?:\\$fetch|useFetch|fetch)\\(\\s*(?:`([^`]+)`|'([^']+)'|\"([^\"]+)\")")
-	fetchMethod   = regexp.MustCompile(`method\s*:\s*['"](\w+)['"]`)
-	axiosInstance = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(`)
-	kyInstance    = regexp.MustCompile(`(\w+)\s*=\s*ky\.(?:create|extend)\(`)
-	axiosCreate   = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(\s*\{`)
-	kyCreate      = regexp.MustCompile(`(\w+)\s*=\s*ky\.(?:create|extend)\(\s*\{`)
-	instanceBase  = regexp.MustCompile(`(?:baseURL|prefixUrl)\s*:\s*['"]([^'"]+)['"]`)
-	urlHead       = regexp.MustCompile(`^(?:\$\{[^}]*\}|https?://[^/]+)`)
+	genericFetch     = regexp.MustCompile("\\b(?:\\$fetch|useFetch|fetch)\\(\\s*(?:`([^`]+)`|'([^']+)'|\"([^\"]+)\")")
+	fetchMethod      = regexp.MustCompile(`method\s*:\s*['"](\w+)['"]`)
+	axiosInstance    = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(`)
+	kyInstance       = regexp.MustCompile(`(\w+)\s*=\s*ky\.(?:create|extend)\(`)
+	httpClientParam  = regexp.MustCompile(`\b(\w+)\s*:\s*HttpClient\b`)
+	httpClientInject = regexp.MustCompile(`\b(\w+)\s*=\s*inject\(\s*HttpClient\s*\)`)
+	axiosCreate      = regexp.MustCompile(`(\w+)\s*=\s*axios\.create\(\s*\{`)
+	kyCreate         = regexp.MustCompile(`(\w+)\s*=\s*ky\.(?:create|extend)\(\s*\{`)
+	instanceBase     = regexp.MustCompile(`(?:baseURL|prefixUrl)\s*:\s*['"]([^'"]+)['"]`)
+	urlHead          = regexp.MustCompile(`^(?:\$\{[^}]*\}|https?://[^/]+)`)
 )
 
 // scanCalls learns the HTTP clients of a front project from its texts and returns a reader for one file: fetch, $fetch, axios, http, ky and the
@@ -30,9 +32,11 @@ func scanCalls(texts map[string]string) func(text string) []call {
 	clients := []string{"axios", "http", "httpClient", "api", "ky"}
 	base := map[string]string{}
 	for _, text := range texts {
-		for _, re := range []*regexp.Regexp{axiosInstance, kyInstance} {
+		for _, re := range []*regexp.Regexp{axiosInstance, kyInstance, httpClientParam, httpClientInject} {
 			for _, m := range re.FindAllStringSubmatch(text, -1) {
-				clients = append(clients, regexp.QuoteMeta(m[1]))
+				if q := regexp.QuoteMeta(m[1]); !slices.Contains(clients, q) {
+					clients = append(clients, q)
+				}
 			}
 		}
 		for _, re := range []*regexp.Regexp{axiosCreate, kyCreate} {

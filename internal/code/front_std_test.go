@@ -66,6 +66,13 @@ func TestAdapter(t *testing.T) {
 			"home / -> pages/index.vue",
 			"orders /orders/{id} -> pages/orders/[id].vue",
 		}},
+		{"angular", "angular", "orders", "GET /orders", []string{
+			"home / -> HomeComponent",
+			"orders orders -> -",
+			"clients clients -> ClientsComponent",
+			"orders /orders -> OrdersComponent",
+			"orders /orders/:id -> OrderComponent",
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

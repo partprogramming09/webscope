@@ -39,7 +39,7 @@ type Stack struct {
 }
 
 var nodeMarkers = []struct{ dep, label string }{
-	{"koa", "koa"}, {"@angular/core", "angular"},
+	{"koa", "koa"},
 }
 
 var (
@@ -141,7 +141,7 @@ func npmDeps(root string) map[string]bool {
 	return deps
 }
 
-// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std, express, nest, django, fastapi, vue-modules, vue-std, react, next and nuxt have an
+// Detect names the stack of a folder by its marker files. Only laravel-modules, laravel-std, express, nest, django, fastapi, aspnet, spring, vue-modules, vue-std, react, next, nuxt and angular have an
 // exact adapter: the other stacks it knows by name answer through the generic one. Next is checked before React, Nuxt before Vue, and Nest before Express, because a
 // project has the dependencies of both. A folder with no marker gives the zero Found.
 func Detect(root string) Found {
@@ -164,6 +164,8 @@ func Detect(root string) Found {
 		return Found{"nest", "nest", "package.json @nestjs/core"}
 	case deps["express"]:
 		return Found{"express", "express", "package.json express"}
+	case deps["@angular/core"]:
+		return Found{"angular", "angular", "package.json @angular/core"}
 	}
 	for _, m := range nodeMarkers {
 		if deps[m.dep] {
@@ -265,7 +267,7 @@ func forced(env string) (back, front, bad string) {
 	if b == "laravel-modules" || b == "laravel-std" || b == "express" || b == "nest" || b == "django" || b == "fastapi" || b == "aspnet" || b == "spring" || b == "generic" {
 		back = b
 	}
-	if f == "vue-modules" || f == "vue-std" || f == "react" || f == "next" || f == "nuxt" || f == "generic" {
+	if f == "vue-modules" || f == "vue-std" || f == "react" || f == "next" || f == "nuxt" || f == "angular" || f == "generic" {
 		front = f
 	}
 	if back == "" || front == "" {
@@ -276,7 +278,7 @@ func forced(env string) (back, front, bad string) {
 
 // resolve picks the adapter name of one side. With no marker it keeps the native one, as before the stack existed: a project laid out like the
 // ones the exact adapters read, but without artisan or package.json, still works. exact names the other adapters this side accepts (laravel-std,
-// vue-std, react, next, nuxt).
+// vue-std, react, next, nuxt, angular).
 func resolve(root, force, native string, exact ...string) (adapter, by string) {
 	switch f := Detect(root); {
 	case force != "":
@@ -290,6 +292,9 @@ func resolve(root, force, native string, exact ...string) (adapter, by string) {
 	case slices.Contains(exact, f.Adapter):
 		return f.Adapter, f.By
 	case f.Adapter != "":
+		if slices.Contains(exact, "angular") && npmDeps(root)["@angular/core"] {
+			return "angular", "package.json @angular/core"
+		}
 		// an exact adapter of the other side (a Node backend with react in its package.json): this side reads it as generic
 		return "generic", f.By + " (" + f.Label + ", no exact adapter on this side: generic)"
 	}
@@ -301,7 +306,7 @@ func (c *Tool) stack() Stack {
 	s := Stack{}
 	var b, f string
 	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std", "express", "nest", "django", "fastapi", "aspnet", "spring")
-	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std", "react", "next", "nuxt")
+	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std", "react", "next", "nuxt", "angular")
 	s.Back, s.Front = Backend(laravelModules{}), Frontend(vueModules{})
 	switch b {
 	case "generic":
@@ -332,9 +337,11 @@ func (c *Tool) stack() Stack {
 		s.Front = nextStd{}
 	case "nuxt":
 		s.Front = nuxtStd{}
+	case "angular":
+		s.Front = angularStd{}
 	}
 	if bad != "" {
-		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|express|nest|django|fastapi|generic>/<vue-modules|vue-std|react|next|nuxt|generic>: sides it does not name were detected"
+		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|express|nest|django|fastapi|aspnet|spring|generic>/<vue-modules|vue-std|react|next|nuxt|angular|generic>: sides it does not name were detected"
 	}
 	return s
 }
