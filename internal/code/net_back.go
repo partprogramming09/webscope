@@ -23,12 +23,33 @@ func (springBack) Name() string   { return "spring" }
 func (springBack) Exact() bool    { return true }
 func (springBack) Exts() []string { return []string{".java"} }
 func isJvmNetBack(b Backend) bool { return b.Name() == "aspnet" || b.Name() == "spring" }
+func commonDir(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	dir := filepath.Dir(files[0])
+	for _, f := range files[1:] {
+		for dir != "" && dir != "." && dir != string(filepath.Separator) {
+			rel, err := filepath.Rel(dir, f)
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				break
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	return dir
+}
+
 func (aspnetBack) Routes(files []string, _ fsx.Lines) []backRoute {
-	r, _ := aspnetRoutesCapped("", files)
+	r, _ := aspnetRoutesCapped(commonDir(files), files)
 	return r
 }
 func (springBack) Routes(files []string, _ fsx.Lines) []backRoute {
-	r, _ := springRoutesCapped("", files)
+	r, _ := springRoutesCapped(commonDir(files), files)
 	return r
 }
 
@@ -805,9 +826,10 @@ func springTables(idx netTableIdx, file string, ln int, handler string) []string
 }
 
 func netTableFiles(back Backend, table string, files []string) ([]string, []string) {
-	idx := buildSpringTableIdx("", files)
+	root := commonDir(files)
+	idx := buildSpringTableIdx(root, files)
 	if back.Name() == "aspnet" {
-		idx = buildAspnetTableIdx("", files)
+		idx = buildAspnetTableIdx(root, files)
 	}
 	tokens := []string{table}
 	var models, used []string
@@ -828,7 +850,7 @@ func netTableFiles(back Backend, table string, files []string) ([]string, []stri
 			}
 		}
 	}
-	eachNetFile("", files, func(f, clean string) bool {
+	eachNetFile(root, files, func(f, clean string) bool {
 		for _, tok := range tokens {
 			if strings.Contains(clean, tok) {
 				used = append(used, f)

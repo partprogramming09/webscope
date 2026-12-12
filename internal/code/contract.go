@@ -45,10 +45,16 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 	switch back.Name() {
 	case "express":
 		routes = expressRoutes(root, files)
+	case "nest":
+		routes = nestRoutes(root, files)
 	case "django":
 		routes, _ = djangoRoutesCapped(root, files)
 	case "fastapi":
 		routes, _ = fastapiRoutesCapped(root, files)
+	case "aspnet":
+		routes, _ = aspnetRoutesCapped(root, files)
+	case "spring":
+		routes, _ = springRoutesCapped(root, files)
 	default:
 		routes = back.Routes(files, fsx.Lines{})
 	}

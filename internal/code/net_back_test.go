@@ -572,6 +572,30 @@ class Req {
 			})
 		}
 	})
+
+	t.Run("contract-under-build-dir", func(t *testing.T) {
+		for _, tc := range []struct {
+			dir, want string
+		}{
+			{"dotnet", "rules OrderDto  Dtos/OrderDto.cs: 3 keys, 2 required"},
+			{"spring", "rules OrderRequest  src/main/java/demo/OrderRequest.java: 3 keys, 2 required"},
+		} {
+			t.Run(tc.dir, func(t *testing.T) {
+				dst := filepath.Join(t.TempDir(), "build", "app")
+				src := filepath.Join("testdata", "stacks", tc.dir)
+				if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+					t.Fatal(err)
+				}
+				out, err := (&Tool{Backend: dst}).contract(map[string]any{"endpoint": "POST /api/orders"})
+				if err != nil {
+					t.Fatalf("contract under build/app failed: %v", err)
+				}
+				if !strings.Contains(out, tc.want) {
+					t.Errorf("missing %q in:\n%s", tc.want, out)
+				}
+			})
+		}
+	})
 }
 
 func TestNetAndSpringFlowsAndCases(t *testing.T) {
