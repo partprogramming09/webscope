@@ -307,6 +307,9 @@ func TestPyFlowsAndCases(t *testing.T) {
 	}
 }
 
+// maxHostileWalk bounds a walk over a hostile file; the old quadratic scan took over 20s without -race, the linear one about 0.15s, so 10s tolerates -race on a loaded CI runner.
+const maxHostileWalk = 10 * time.Second
+
 func TestPyReviewFindings(t *testing.T) {
 	t.Run("map_back findings", func(t *testing.T) {
 		cases := []struct {
@@ -449,8 +452,8 @@ func TestPyReviewFindings(t *testing.T) {
 		if _, err := (&Tool{Backend: rootDJ}).mapBack(map[string]any{"query": "x"}); err != nil {
 			t.Fatal(err)
 		}
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("django 300k unclosed path( took %v, want <2s", d)
+		if d := time.Since(start); d > maxHostileWalk {
+			t.Errorf("django 300k unclosed path( took %v, want <%v", d, maxHostileWalk)
 		}
 
 		// (a-ii) 100,000 unclosed a.include_router( calls in FastAPI main.py
@@ -462,8 +465,8 @@ func TestPyReviewFindings(t *testing.T) {
 		if _, err := (&Tool{Backend: rootFA}).mapBack(map[string]any{"query": "x"}); err != nil {
 			t.Fatal(err)
 		}
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("fastapi 100k unclosed include_router( took %v, want <2s", d)
+		if d := time.Since(start); d > maxHostileWalk {
+			t.Errorf("fastapi 100k unclosed include_router( took %v, want <%v", d, maxHostileWalk)
 		}
 
 		// (b) 500 imports + 2000 path() calls
@@ -484,8 +487,8 @@ func TestPyReviewFindings(t *testing.T) {
 		if _, err := (&Tool{Backend: rootB}).mapBack(map[string]any{"query": "r1"}); err != nil {
 			t.Fatal(err)
 		}
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("500 imports + 2000 path() took %v, want <2s", d)
+		if d := time.Since(start); d > maxHostileWalk {
+			t.Errorf("500 imports + 2000 path() took %v, want <%v", d, maxHostileWalk)
 		}
 	})
 
