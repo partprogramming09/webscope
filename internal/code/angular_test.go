@@ -22,7 +22,8 @@ func TestAngularRoutesEdges(t *testing.T) {
 	}{
 		{
 			name: "loadComponent with .then",
-			src: `export const routes: Routes = [
+			src: `import { Routes } from '@angular/router';
+			export const routes: Routes = [
 				{ path: 'users', loadComponent: () => import('./users/users.component').then(m => m.UsersComponent) },
 				{ path: 'roles', loadComponent: () => import('./roles/roles.component').then((m) => m.RolesComponent) },
 			];`,
@@ -48,8 +49,8 @@ func TestAngularRoutesEdges(t *testing.T) {
 			want: []string{"orders -> OrdersComponent"},
 		},
 		{
-			name: "file without Angular router markers returns nothing",
-			src:  `export const items = [{ path: 'orders', component: OrdersComponent }];`,
+			name: "file without @angular/router or router call returns nothing",
+			src:  `export const Routes = [{ path: 'orders', component: OrdersComponent }];`,
 			want: nil,
 		},
 	}
@@ -58,6 +59,49 @@ func TestAngularRoutesEdges(t *testing.T) {
 			got := format(angularRoutes("app.routes.ts", c.src))
 			if !slices.Equal(got, c.want) {
 				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAngularLoadChildrenPrefixes(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  map[string]string
+	}{
+		{
+			name: "missing .ts target is ignored",
+			files: map[string]string{
+				"src/app/app.routes.ts": `import { Routes } from '@angular/router';
+export const routes: Routes = [{ path: 'orders', loadChildren: () => import('./missing.routes').then(m => m.R) }];`,
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "loadChildren cycle a -> b -> a terminates",
+			files: map[string]string{
+				"src/app/a.routes.ts": `import { Routes } from '@angular/router';
+export const A: Routes = [{ path: 'a', loadChildren: () => import('./b.routes').then(m => m.B) }];`,
+				"src/app/b.routes.ts": `import { Routes } from '@angular/router';
+export const B: Routes = [{ path: 'b', loadChildren: () => import('./a.routes').then(m => m.A) }];`,
+			},
+			want: map[string]string{
+				"src/app/a.routes.ts": "a/b",
+				"src/app/b.routes.ts": "b/a",
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := resolveAngularChildPrefixes(c.files)
+			if len(got) != len(c.want) {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+			for k, w := range c.want {
+				if got[k] != w {
+					t.Errorf("prefix[%q] = %q, want %q", k, got[k], w)
+				}
 			}
 		})
 	}
@@ -100,7 +144,7 @@ func TestAngularHttpClientCalls(t *testing.T) {
 
 func TestAngularRoutesHostile40kLines(t *testing.T) {
 	var b strings.Builder
-	b.WriteString("export const routes: Routes = [\n")
+	b.WriteString("import { Routes } from '@angular/router';\nexport const routes: Routes = [\n")
 	for i := 0; i < 40000; i++ {
 		b.WriteString("{ path: 'a',\n")
 	}

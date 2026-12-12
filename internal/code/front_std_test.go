@@ -70,8 +70,8 @@ func TestAdapter(t *testing.T) {
 			"home / -> HomeComponent",
 			"orders orders -> -",
 			"clients clients -> ClientsComponent",
-			"home / -> OrdersComponent",
-			"home :id -> OrderComponent",
+			"orders /orders -> OrdersComponent",
+			"orders /orders/:id -> OrderComponent",
 		}},
 	}
 	for _, c := range cases {
