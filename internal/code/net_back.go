@@ -1,0 +1,563 @@
+package code
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/partprogramming09/webscope/internal/fsx"
+)
+
+const maxNetRoutes = 2000 // routes collected per backend walk
+
+type aspnetBack struct{}
+type springBack struct{}
+
+func (aspnetBack) Name() string   { return "aspnet" }
+func (aspnetBack) Exact() bool    { return true }
+func (aspnetBack) Exts() []string { return []string{".cs"} }
+func (springBack) Name() string   { return "spring" }
+func (springBack) Exact() bool    { return true }
+func (springBack) Exts() []string { return []string{".java"} }
+func isJvmNetBack(b Backend) bool { return b.Name() == "aspnet" || b.Name() == "spring" }
+func (aspnetBack) Routes(files []string, _ fsx.Lines) []backRoute {
+	r, _ := aspnetRoutesCapped(files)
+	return r
+}
+func (springBack) Routes(files []string, _ fsx.Lines) []backRoute {
+	r, _ := springRoutesCapped(files)
+	return r
+}
+
+func isNetSource(f string) bool {
+	b, slash := strings.ToLower(filepath.Base(f)), strings.ToLower(filepath.ToSlash(f))
+	if strings.HasSuffix(b, "tests.cs") || strings.HasSuffix(b, "test.cs") || strings.HasSuffix(b, "test.java") || strings.HasSuffix(b, "tests.java") ||
+		strings.Contains(slash, "/src/test/") || strings.HasPrefix(slash, "src/test/") {
+		return false
+	}
+	for _, seg := range strings.Split(slash, "/") {
+		if seg == "bin" || seg == "obj" || seg == "target" || seg == "build" || seg == "tests" {
+			return false
+		}
+	}
+	return true
+}
+
+func eachNetFile(files []string, fn func(f, clean string) bool) {
+	for _, f := range files {
+		if isNetSource(f) {
+			if raw, ok := readNodeFile(f); ok && !fn(f, stripNetCommentsAndText(raw)) {
+				return
+			}
+		}
+	}
+}
+
+// stripNetCommentsAndText blanks //, /* */, """...""" and C# @"..." while keeping newlines so line numbers stay exact.
+func stripNetCommentsAndText(text string) string {
+	out := make([]byte, len(text))
+	blank := func(a, b int) int {
+		if b > len(text) {
+			b = len(text)
+		}
+		for k := a; k < b; k++ {
+			if text[k] == '\n' {
+				out[k] = '\n'
+			} else {
+				out[k] = ' '
+			}
+		}
+		return b
+	}
+	for i := 0; i < len(text); {
+		switch {
+		case strings.HasPrefix(text[i:], "//"):
+			if end := strings.IndexByte(text[i+2:], '\n'); end >= 0 {
+				i = blank(i, i+2+end)
+			} else {
+				i = blank(i, len(text))
+			}
+		case strings.HasPrefix(text[i:], "/*"):
+			if end := strings.Index(text[i+2:], "*/"); end >= 0 {
+				i = blank(i, i+4+end)
+			} else {
+				i = blank(i, len(text))
+			}
+		case strings.HasPrefix(text[i:], `"""`):
+			if end := strings.Index(text[i+3:], `"""`); end >= 0 {
+				i = blank(i, i+6+end)
+			} else {
+				i = blank(i, len(text))
+			}
+		case strings.HasPrefix(text[i:], `@"`):
+			j := i + 2
+			for j < len(text) {
+				if text[j] == '"' {
+					if j+1 < len(text) && text[j+1] == '"' {
+						j += 2
+						continue
+					}
+					j++
+					break
+				}
+				j++
+			}
+			i = blank(i, j)
+		case text[i] == '"' || text[i] == '\'':
+			q := text[i]
+			out[i], i = q, i+1
+			for i < len(text) {
+				out[i] = text[i]
+				if text[i] == '\\' && i+1 < len(text) {
+					out[i+1], i = text[i+1], i+2
+					continue
+				}
+				i++
+				if text[i-1] == q || text[i-1] == '\n' {
+					break
+				}
+			}
+		default:
+			out[i], i = text[i], i+1
+		}
+	}
+	return string(out)
+}
+
+var (
+	netParamRe      = regexp.MustCompile(`\{[^}]+\}`)
+	netClassRe      = regexp.MustCompile(`\bclass\s+([A-Za-z_]\w*)\b`)
+	netMethodRe     = regexp.MustCompile(`\b(?:public|private|protected|internal)\s+[^{};]*?\b([A-Za-z_]\w*)\s*\(`)
+	csAttrRe        = regexp.MustCompile(`\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\b(\s*\()?`)
+	csMapGroupRe    = regexp.MustCompile(`\b(?:var|[A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\.MapGroup\s*\(`)
+	csMapVerbRe     = regexp.MustCompile(`\b([A-Za-z_]\w*)\.Map(Get|Post|Put|Delete|Patch)\s*\(`)
+	csIdentRe       = regexp.MustCompile(`^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$`)
+	spCtrlRe        = regexp.MustCompile(`@(?:RestController|Controller)\b`)
+	spMapRe         = regexp.MustCompile(`@(GetMapping|PostMapping|PutMapping|DeleteMapping|PatchMapping|RequestMapping)\b(\s*\()?`)
+	spMethodRe      = regexp.MustCompile(`\b([A-Za-z_]\w*)\s*\(`)
+	spReqMethodRe   = regexp.MustCompile(`RequestMethod\.(GET|POST|PUT|DELETE|PATCH)\b`)
+	quotedStrRe     = regexp.MustCompile(`"([^"]*)"`)
+	csTableAttrRe   = regexp.MustCompile(`\[Table\s*\(\s*"([^"]+)"`)
+	csToTableRe     = regexp.MustCompile(`Entity\s*<\s*([A-Za-z_]\w*)\s*>\s*\(\s*\)\s*\.ToTable\s*\(\s*"([^"]+)"`)
+	csDbSetRe       = regexp.MustCompile(`\bDbSet\s*<\s*([A-Za-z_]\w*)\s*>\s+([A-Za-z_]\w*)`)
+	csSetCallRe     = regexp.MustCompile(`\bSet\s*<\s*([A-Za-z_]\w*)\s*>\s*\(`)
+	spEntityRe      = regexp.MustCompile(`@Entity\b`)
+	spTableRe       = regexp.MustCompile(`@Table\s*\([^)]*name\s*=\s*"([^"]+)"`)
+	spRepoRe        = regexp.MustCompile(`\binterface\s+([A-Za-z_]\w*)\s+extends\s+(?:Jpa|Crud|PagingAndSorting|ListCrud)Repository\s*<\s*([A-Za-z_]\w*)`)
+	spNativeQueryRe = regexp.MustCompile(`@Query\s*\([^)]*nativeQuery\s*=\s*true[^)]*\)`)
+	sqlFromJoinRe   = regexp.MustCompile(`(?i)\b(?:from|join|into|update)\s+["` + "`" + `]?([A-Za-z_]\w*)`)
+)
+
+func netNormURI(prefix, tpl string, rootOverride bool) string {
+	tpl = strings.TrimSpace(tpl)
+	if rootOverride && (strings.HasPrefix(tpl, "~/") || strings.HasPrefix(tpl, "/")) {
+		prefix, tpl = "", strings.TrimPrefix(strings.TrimPrefix(tpl, "~"), "/")
+	}
+	full := strings.Trim(prefix, "/")
+	if t := strings.Trim(tpl, "/"); t != "" {
+		if full != "" {
+			full += "/" + t
+		} else {
+			full = t
+		}
+	}
+	return normalize(netParamRe.ReplaceAllString(full, "{}"))
+}
+
+func allQuoted(s string) []string {
+	ms := quotedStrRe.FindAllStringSubmatch(s, -1)
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m[1]
+	}
+	return out
+}
+
+func firstQuoted(s string) string {
+	if qs := allQuoted(s); len(qs) > 0 {
+		return qs[0]
+	}
+	return ""
+}
+
+func lineOffsets(text string) []int {
+	offs := []int{0}
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' {
+			offs = append(offs, i+1)
+		}
+	}
+	return offs
+}
+
+func offsetToLine(offs []int, pos int) int {
+	lo, hi := 0, len(offs)-1
+	for lo < hi {
+		if mid := (lo + hi + 1) / 2; offs[mid] <= pos {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo + 1
+}
+
+type netAttr struct{ kind, tpl string }
+
+func aspnetRoutesCapped(files []string) ([]backRoute, bool) {
+	var routes []backRoute
+	capped := false
+	add := func(r backRoute) bool {
+		if len(routes) >= maxNetRoutes {
+			capped = true
+			return false
+		}
+		routes = append(routes, r)
+		return true
+	}
+	eachNetFile(files, func(f, clean string) bool {
+		parens, offs, groups := indexParens(clean), lineOffsets(clean), map[string]string{}
+		for _, m := range csMapGroupRe.FindAllStringSubmatchIndex(clean, -1) {
+			if args, _, ok := parens.block(clean, m[1]-1); ok {
+				p := firstQuoted(args)
+				if base := groups[clean[m[4]:m[5]]]; base != "" {
+					p = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(p, "/")
+				}
+				groups[clean[m[2]:m[3]]] = p
+			}
+		}
+		for _, m := range csMapVerbRe.FindAllStringSubmatchIndex(clean, -1) {
+			args, _, ok := parens.block(clean, m[1]-1)
+			if !ok {
+				continue
+			}
+			parts := splitTopLevel(args)
+			if len(parts) == 0 || (firstQuoted(parts[0]) == "" && !strings.Contains(parts[0], `""`)) {
+				continue
+			}
+			handler := "minimal"
+			if len(parts) > 1 && csIdentRe.MatchString(strings.TrimSpace(parts[1])) {
+				handler = strings.TrimSpace(parts[1])
+			}
+			if !add(backRoute{method: strings.ToUpper(clean[m[4]:m[5]]), uri: netNormURI(groups[clean[m[2]:m[3]]], firstQuoted(parts[0]), false), action: fmt.Sprintf("%s:%d %s", f, offsetToLine(offs, m[0]), handler)}) {
+				return false
+			}
+		}
+		var pending []netAttr
+		className, classPrefix, braceDepth, classDepth := "", "", 0, -1
+		for i, line := range strings.Split(clean, "\n") {
+			ln, lineOff := i+1, offs[i]
+			for _, m := range csAttrRe.FindAllStringSubmatchIndex(line, -1) {
+				tpl := ""
+				if m[4] >= 0 {
+					if args, _, ok := parens.block(clean, lineOff+m[5]-1); ok {
+						tpl = firstQuoted(args)
+					}
+				}
+				pending = append(pending, netAttr{kind: line[m[2]:m[3]], tpl: tpl})
+			}
+			if cm := netClassRe.FindStringSubmatch(line); cm != nil && classDepth < 0 {
+				className, classPrefix = cm[1], ""
+				for _, a := range pending {
+					if a.kind == "Route" {
+						classPrefix = a.tpl
+					}
+				}
+				pending, classDepth = nil, braceDepth
+			} else if className != "" && braceDepth == classDepth+1 && len(pending) > 0 {
+				if mm := netMethodRe.FindStringSubmatch(line); mm != nil {
+					meth, ctrl := mm[1], strings.ToLower(strings.TrimSuffix(className, "Controller"))
+					sub := strings.NewReplacer("[controller]", ctrl, "[Controller]", ctrl, "[action]", strings.ToLower(meth), "[Action]", strings.ToLower(meth)).Replace
+					var verbs, routeOnly []netAttr
+					for _, a := range pending {
+						if strings.HasPrefix(a.kind, "Http") {
+							verbs = append(verbs, a)
+						} else {
+							routeOnly = append(routeOnly, a)
+						}
+					}
+					if len(verbs) == 0 {
+						verbs = append(verbs, netAttr{kind: "HttpANY"})
+					}
+					for _, v := range verbs {
+						tpl := v.tpl
+						if tpl == "" && len(routeOnly) > 0 {
+							tpl = routeOnly[0].tpl
+						}
+						if !add(backRoute{method: strings.ToUpper(strings.TrimPrefix(v.kind, "Http")), uri: netNormURI(sub(classPrefix), sub(tpl), true), action: fmt.Sprintf("%s:%d %s.%s", f, ln, className, meth)}) {
+							return false
+						}
+					}
+					pending = nil
+				}
+			}
+			braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+			if classDepth >= 0 && braceDepth <= classDepth && strings.Contains(line, "}") {
+				className, classPrefix, classDepth, pending = "", "", -1, nil
+			}
+		}
+		return true
+	})
+	return routes, capped
+}
+
+func springRoutesCapped(files []string) ([]backRoute, bool) {
+	var routes []backRoute
+	capped := false
+	add := func(r backRoute) bool {
+		if len(routes) >= maxNetRoutes {
+			capped = true
+			return false
+		}
+		routes = append(routes, r)
+		return true
+	}
+	eachNetFile(files, func(f, clean string) bool {
+		parens, offs := indexParens(clean), lineOffsets(clean)
+		type spAnn struct {
+			kind         string
+			paths, verbs []string
+		}
+		var pending []spAnn
+		isCtrl, className, braceDepth, classDepth := false, "", 0, -1
+		var classPrefixes []string
+		for i, line := range strings.Split(clean, "\n") {
+			ln, lineOff := i+1, offs[i]
+			if spCtrlRe.MatchString(line) {
+				isCtrl = true
+			}
+			for _, m := range spMapRe.FindAllStringSubmatchIndex(line, -1) {
+				kind, args := line[m[2]:m[3]], ""
+				if m[4] >= 0 {
+					if blk, _, ok := parens.block(clean, lineOff+m[5]-1); ok {
+						args = blk
+					}
+				}
+				verbs := []string{strings.ToUpper(strings.TrimSuffix(kind, "Mapping"))}
+				if kind == "RequestMapping" {
+					verbs = nil
+					for _, rm := range spReqMethodRe.FindAllStringSubmatch(args, -1) {
+						verbs = append(verbs, rm[1])
+					}
+					if len(verbs) == 0 {
+						verbs = []string{"ANY"}
+					}
+				}
+				paths := allQuoted(args)
+				if len(paths) == 0 {
+					paths = []string{""}
+				}
+				pending = append(pending, spAnn{kind: kind, paths: paths, verbs: verbs})
+			}
+			if cm := netClassRe.FindStringSubmatch(line); cm != nil && classDepth < 0 {
+				className, classPrefixes = cm[1], []string{""}
+				for _, a := range pending {
+					if a.kind == "RequestMapping" {
+						classPrefixes = a.paths
+					}
+				}
+				pending, classDepth = nil, braceDepth
+			} else if isCtrl && className != "" && braceDepth == classDepth+1 && len(pending) > 0 {
+				if t := strings.TrimSpace(line); !strings.HasPrefix(t, "@") {
+					if mm := spMethodRe.FindStringSubmatch(t); mm != nil {
+						for _, a := range pending {
+							for _, cp := range classPrefixes {
+								for _, mp := range a.paths {
+									for _, v := range a.verbs {
+										if !add(backRoute{method: v, uri: netNormURI(cp, mp, false), action: fmt.Sprintf("%s:%d %s.%s", f, ln, className, mm[1])}) {
+											return false
+										}
+									}
+								}
+							}
+						}
+						pending = nil
+					}
+				}
+			}
+			braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+			if classDepth >= 0 && braceDepth <= classDepth && strings.Contains(line, "}") {
+				className, isCtrl, classDepth, classPrefixes, pending = "", false, -1, nil, nil
+			}
+		}
+		return true
+	})
+	return routes, capped
+}
+
+type netTableIdx struct {
+	propTable, entityTable map[string]string
+	repoTables             map[string][]string
+}
+
+func toSnakeCase(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if unicode.IsUpper(r) && i > 0 {
+			b.WriteByte('_')
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func nativeQueryTables(clean string, dst map[string]bool) {
+	for _, qm := range spNativeQueryRe.FindAllString(clean, -1) {
+		for _, q := range allQuoted(qm) {
+			for _, sm := range sqlFromJoinRe.FindAllStringSubmatch(q, -1) {
+				dst[strings.ToLower(sm[1])] = true
+			}
+		}
+	}
+}
+
+func buildAspnetTableIdx(files []string) netTableIdx {
+	idx, dbSets := netTableIdx{propTable: map[string]string{}, entityTable: map[string]string{}}, map[string]string{}
+	eachNetFile(files, func(_, clean string) bool {
+		for _, m := range csToTableRe.FindAllStringSubmatch(clean, -1) {
+			idx.entityTable[m[1]] = m[2]
+		}
+		for _, m := range csDbSetRe.FindAllStringSubmatch(clean, -1) {
+			dbSets[m[2]] = m[1]
+		}
+		pendingTbl := ""
+		for _, line := range strings.Split(clean, "\n") {
+			if m := csTableAttrRe.FindStringSubmatch(line); m != nil {
+				pendingTbl = m[1]
+			} else if cm := netClassRe.FindStringSubmatch(line); cm != nil && pendingTbl != "" {
+				idx.entityTable[cm[1]], pendingTbl = pendingTbl, ""
+			}
+		}
+		return true
+	})
+	for prop, ent := range dbSets {
+		if tbl, ok := idx.entityTable[ent]; ok {
+			idx.propTable[prop] = tbl
+		} else {
+			idx.propTable[prop] = prop
+		}
+	}
+	return idx
+}
+
+func aspnetTables(idx netTableIdx, file string) []string {
+	raw, ok := readNodeFile(file)
+	if !ok {
+		return nil
+	}
+	clean, seen := stripNetCommentsAndText(raw), map[string]bool{}
+	for prop, tbl := range idx.propTable {
+		if strings.Contains(clean, "."+prop) {
+			seen[tbl] = true
+		}
+	}
+	for _, m := range csSetCallRe.FindAllStringSubmatch(clean, -1) {
+		if tbl, ok := idx.entityTable[m[1]]; ok {
+			seen[tbl] = true
+		} else {
+			seen[m[1]] = true
+		}
+	}
+	return sortedKeys(seen)
+}
+
+func buildSpringTableIdx(files []string) netTableIdx {
+	idx := netTableIdx{entityTable: map[string]string{}, repoTables: map[string][]string{}}
+	type repoInfo struct {
+		name, entity string
+		native       map[string]bool
+	}
+	var repos []repoInfo
+	eachNetFile(files, func(_, clean string) bool {
+		if spEntityRe.MatchString(clean) {
+			if cm := netClassRe.FindStringSubmatch(clean); cm != nil {
+				tbl := toSnakeCase(cm[1])
+				if m := spTableRe.FindStringSubmatch(clean); m != nil {
+					tbl = m[1]
+				}
+				idx.entityTable[cm[1]] = tbl
+			}
+		}
+		if rm := spRepoRe.FindStringSubmatch(clean); rm != nil {
+			nts := map[string]bool{}
+			nativeQueryTables(clean, nts)
+			repos = append(repos, repoInfo{name: rm[1], entity: rm[2], native: nts})
+		}
+		return true
+	})
+	for _, r := range repos {
+		if tbl, ok := idx.entityTable[r.entity]; ok {
+			r.native[tbl] = true
+		} else {
+			r.native[toSnakeCase(r.entity)] = true
+		}
+		idx.repoTables[r.name] = sortedKeys(r.native)
+	}
+	return idx
+}
+
+func springTables(idx netTableIdx, file string) []string {
+	raw, ok := readNodeFile(file)
+	if !ok {
+		return nil
+	}
+	clean, seen := stripNetCommentsAndText(raw), map[string]bool{}
+	for repo, ts := range idx.repoTables {
+		if strings.Contains(clean, repo) {
+			for _, t := range ts {
+				seen[t] = true
+			}
+		}
+	}
+	nativeQueryTables(clean, seen)
+	return sortedKeys(seen)
+}
+
+func netTableFiles(back Backend, table string, files []string) ([]string, []string) {
+	idx := buildSpringTableIdx(files)
+	if back.Name() == "aspnet" {
+		idx = buildAspnetTableIdx(files)
+	}
+	tokens := []string{table}
+	var models, used []string
+	for ent, tbl := range idx.entityTable {
+		if strings.EqualFold(tbl, table) {
+			tokens, models = append(tokens, ent), append(models, ent)
+		}
+	}
+	for prop, tbl := range idx.propTable {
+		if strings.EqualFold(tbl, table) {
+			tokens = append(tokens, prop)
+		}
+	}
+	for repo, ts := range idx.repoTables {
+		for _, tbl := range ts {
+			if strings.EqualFold(tbl, table) {
+				tokens = append(tokens, repo)
+			}
+		}
+	}
+	eachNetFile(files, func(f, clean string) bool {
+		for _, tok := range tokens {
+			if strings.Contains(clean, tok) {
+				used = append(used, f)
+				break
+			}
+		}
+		return true
+	})
+	slices.Sort(models)
+	return used, models
+}

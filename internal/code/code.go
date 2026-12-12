@@ -214,6 +214,8 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 		var used, models []string
 		if isPyBack(back) {
 			used, models = pyTableFiles(table, files, all)
+		} else if isJvmNetBack(back) {
+			used, models = netTableFiles(back, table, files)
 		} else {
 			used, models = tableFiles(table, files, all)
 		}
@@ -222,7 +224,7 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 		}
 		files = used
 		m := strings.Join(models, ", ")
-		if isNodeBack(back) || isPyBack(back) {
+		if isNodeBack(back) || isPyBack(back) || isJvmNetBack(back) {
 			if m == "" {
 				m = "(no model found; files that name the table)"
 			}
@@ -241,10 +243,13 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 	}
 	q := regexp.QuoteMeta(col)
 	pat := `['"` + "`" + `]` + q + `['"` + "`" + `]|->` + q + `\b`
-	if back := c.stack().Back; !back.Exact() || isNodeBack(back) || isPyBack(back) {
+	if back := c.stack().Back; !back.Exact() || isNodeBack(back) || isPyBack(back) || isJvmNetBack(back) {
 		pat += `|\.` + q + `\b`
 		if isPyBack(back) {
 			pat += `|\b` + q + `\s*=`
+		}
+		if isJvmNetBack(back) {
+			pat += `|(?i)\.` + q + `\b|@Column\s*\([^)]*name\s*=\s*"` + q + `"`
 		}
 	}
 	hits := fsx.Grep(regexp.MustCompile(pat), files, all)

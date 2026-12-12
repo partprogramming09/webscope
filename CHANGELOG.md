@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.40 — 2026-12-11
+
+**`aspnet` and `spring` exact backend adapters in `map_back`, `consumers` and `fields`.** ASP.NET Core and Spring Boot backends no longer fall back to the generic estimate.
+
+- **Detection and selection (`stack.go`).** `Detect` returns exact adapters `aspnet` (`*.csproj` with `Sdk="Microsoft.NET.Sdk.Web"` or `Microsoft.AspNetCore.*` `PackageReference`) and `spring` (`pom.xml` or `build.gradle`/`build.gradle.kts` with `spring-boot-starter-web` or `org.springframework.boot`), ignoring XML/Gradle comments; `WEBSCOPE_STACK` accepts both on the backend side; plain `.csproj`, plain `pom.xml` and `build.gradle` remain generic.
+- **`map_back` output.** For `aspnet` and `spring`, `map_back` prints routes without `(estimate)`, names the adapter in the header (`aspnet adapter` / `spring adapter`), reads ASP.NET `[Route("api/[controller]")]` + `[HttpGet]`…/`[Route]` and Minimal APIs (`MapGroup`/`MapGet`…), Spring `@RestController`/`@Controller` + `@RequestMapping` + `@GetMapping`… (including array paths and `RequestMethod.*`), skips `//`, `/* */`, `"""…"""` and `@"…"` while preserving line numbers, caps walks at `maxNetRoutes` with notice, and prints `  tables: …` per route from EF Core (`DbSet`, `[Table]`, `ToTable`) and JPA (`@Entity`, `@Table`, `JpaRepository`/`CrudRepository`, `@Query(..., nativeQuery = true)`). Output for `laravel-*`, `express`, `nest`, `django`, `fastapi` and `generic` is unchanged.
+- **`consumers` and `fields`.** Search `.cs` and `.java` (skipping `bin/`, `obj/`, `target/`, `build/`, `Tests/`, `src/test/`, `*Tests.cs`) and match `.Column`, `"column"` and `@Column(name = "column")` patterns for `aspnet` and `spring`.
+- Checked: `TestNetAndSpringMapBack`, `TestNetAndSpringConsumers`, `TestNetAndSpringEdgeCases`, `TestDetectStack`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.39 — 2026-12-11
 
 **`contract`, `flows` and `cases` read DRF serializers and Pydantic models.**

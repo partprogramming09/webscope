@@ -27,7 +27,7 @@ func (nestBack) Exact() bool       { return true }
 func (nestBack) Exts() []string    { return []string{".js", ".mjs", ".cjs", ".ts"} }
 
 func isNodeBack(b Backend) bool   { return b.Name() == "express" || b.Name() == "nest" }
-func isDirectBack(b Backend) bool { return isNodeBack(b) || isPyBack(b) }
+func isDirectBack(b Backend) bool { return isNodeBack(b) || isPyBack(b) || isJvmNetBack(b) }
 func isNodeSource(f string) bool {
 	b := strings.ToLower(filepath.Base(f))
 	if strings.HasSuffix(b, ".d.ts") || strings.Contains(b, ".spec.") || strings.Contains(b, ".test.") || strings.Contains(b, ".e2e-spec.") {
@@ -703,6 +703,10 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 		routes, capped = djangoRoutesCapped(root, files)
 	case "fastapi":
 		routes, capped = fastapiRoutesCapped(root, files)
+	case "aspnet":
+		routes, capped = aspnetRoutesCapped(files)
+	case "spring":
+		routes, capped = springRoutesCapped(files)
 	default:
 		routes = st.Back.Routes(files, fsx.Lines{})
 	}
@@ -722,8 +726,14 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 		}
 	}
 	var pmap map[string]string
-	if isNodeBack(st.Back) {
+	var nIdx netTableIdx
+	switch {
+	case isNodeBack(st.Back):
 		pmap = prismaMaps(root)
+	case st.Back.Name() == "aspnet":
+		nIdx = buildAspnetTableIdx(files)
+	case st.Back.Name() == "spring":
+		nIdx = buildSpringTableIdx(files)
 	}
 	tableCache := map[string][]string{}
 	out := []string{fmt.Sprintf("Backend of «%s»: routes found in the backend (%s adapter). Next: read the file at the line.", echo(query), st.Back.Name())}
@@ -752,9 +762,14 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 		out = append(out, l)
 		tables, cached := tableCache[file]
 		if !cached {
-			if isPyBack(st.Back) {
+			switch {
+			case isPyBack(st.Back):
 				tables = pyTables(root, file)
-			} else {
+			case st.Back.Name() == "aspnet":
+				tables = aspnetTables(nIdx, file)
+			case st.Back.Name() == "spring":
+				tables = springTables(nIdx, file)
+			default:
 				tables = nodeTables(root, file, pmap)
 			}
 			tableCache[file] = tables
