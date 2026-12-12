@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.46 — 2026-12-11
+
+**`query`, `check` and `code` find a tenant's database with stancl/tenancy too, with no `WEBSCOPE_TENANT_QUERY`.**
+
+- **Form found once (`tenant.go`, `main.go`).** With no `WEBSCOPE_TENANT_QUERY`, the central database is probed once (cached): `hostnames`+`websites` mean Hyn Tenancy (the query is exactly the old one), `domains`+`tenants` mean stancl. With the variable set nothing changes. SQL Server is never read as stancl (no portable JSON path). A central with neither says so: `Failed: the central database has no tenant tables (…). Next: …`.
+- **stancl lookup.** domain → `tenants.data` key `tenancy_db_name`, else `tenant` + `tenants.id` (the factory prefix); one bound parameter, per dialect (`JSON_EXTRACT`, `::jsonb ->>`, `json_extract`). `TenantNames` and `OnlyTenant` read `domains.domain` (by id, 4 / exactly 1).
+- **Name check (`ValidTenant`).** The database name from the lookup is `^[A-Za-z0-9_][A-Za-z0-9_-]*$`, at most 64 bytes, for every engine and for Hyn too: wider than before only by `-` (stancl ids are often UUIDs), and a hyphen never first. Table and column names keep `ValidName`.
+- **Schema of `tenant`** now reads "tenant host or name".
+- Checked: SQLite fixtures (stancl with and without `tenancy_db_name`, JSON null, hostile names, Hyn without the variable, a database with no tenant tables), `go vet`, `gofmt`, `go test -race`. Not checked: stancl on PostgreSQL (`TestPostgresStanclTenantIsASchema` is written, skipped without `WEBSCOPE_TEST_PG`; no PostgreSQL was running here) and on MySQL.
+
 ## 0.7.45 — 2026-12-11
 
 **`code legacy` supports `.asp`, `.aspx`, `.jsp` and `.cfm` endpoints (case-insensitive) and classifies callers as `form`, `link` or `ajax`.**
