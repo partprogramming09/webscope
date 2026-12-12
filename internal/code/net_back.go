@@ -439,7 +439,7 @@ func aspnetRoutesCapped(root string, files []string) ([]backRoute, bool) {
 						if tpl == "" && len(routeOnly) > 0 {
 							tpl = routeOnly[0].tpl
 						}
-						if !add(backRoute{method: strings.ToUpper(strings.TrimPrefix(v.kind, "Http")), uri: netNormURI(sub(classPrefix), sub(tpl), true), action: fmt.Sprintf("%s:%d %s.%s", f, ln, className, meth)}) {
+						if !add(backRoute{method: strings.ToUpper(strings.TrimPrefix(v.kind, "Http")), uri: netNormURI(sub(classPrefix), sub(tpl), true), action: fmt.Sprintf("%s:%d %s.%s", f, ln, className, meth), name: strings.TrimSuffix(className, "Controller") + "." + meth}) {
 							return false
 						}
 					}

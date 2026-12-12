@@ -394,7 +394,7 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				routePath = rm[1]
 				rest := line[strings.Index(line, rm[0])+len(rm[0]):]
 				for _, cm := range expressChainRe.FindAllStringSubmatch(rest, -1) {
-					if !addRoute(backRoute{strings.ToUpper(cm[1]), genericURI(prefix, routePath), fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))}) {
+					if !addRoute(backRoute{method: strings.ToUpper(cm[1]), uri: genericURI(prefix, routePath), action: fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))}) {
 						return
 					}
 				}
@@ -406,7 +406,7 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			if routePath != "" {
 				if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, ".") {
 					for _, cm := range expressChainRe.FindAllStringSubmatch(trimmed, -1) {
-						if !addRoute(backRoute{strings.ToUpper(cm[1]), genericURI(prefix, routePath), fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))}) {
+						if !addRoute(backRoute{method: strings.ToUpper(cm[1]), uri: genericURI(prefix, routePath), action: fmt.Sprintf("%s:%d %s", f, i+1, expressHandler(cm[2]))}) {
 							return
 						}
 					}
@@ -436,7 +436,7 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			if comma := strings.IndexByte(argsBody, ','); comma >= 0 {
 				rest = argsBody[comma+1:]
 			}
-			if !addRoute(backRoute{method, genericURI(prefix, path), fmt.Sprintf("%s:%d %s", f, lineAt(text, m[0]), expressHandler(rest))}) {
+			if !addRoute(backRoute{method: method, uri: genericURI(prefix, path), action: fmt.Sprintf("%s:%d %s", f, lineAt(text, m[0]), expressHandler(rest))}) {
 				return
 			}
 		}
@@ -606,7 +606,7 @@ func nestRoutes(root string, files []string) []backRoute {
 			for _, cp := range ctrlPrefixes {
 				prefix := joinPrefix(globalPrefix, cp)
 				for _, sp := range subPaths {
-					routes = append(routes, backRoute{method, genericURI(prefix, sp), fmt.Sprintf("%s:%d %s", f, i+1, handler)})
+					routes = append(routes, backRoute{method: method, uri: genericURI(prefix, sp), action: fmt.Sprintf("%s:%d %s", f, i+1, handler)})
 				}
 			}
 		}

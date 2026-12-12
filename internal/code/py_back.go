@@ -490,6 +490,10 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		if len(pIdx) == 0 {
 			return
 		}
+		appName := ""
+		if am := djangoAppNameRe.FindStringSubmatch(text); am != nil {
+			appName = am[1]
+		}
 		for _, loc := range djangoPathCallRe.FindAllStringIndex(text, -1) {
 			args, _, ok := pIdx.block(text, loc[1]-1)
 			if !ok {
@@ -503,17 +507,18 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			if !ok {
 				continue
 			}
+			rName := djangoPathName(appName, parts[2:])
 			uri, ln, h := genericURI(prefix, cleanDjangoPath(rawPath)), lineAt(text, loc[0]), strings.TrimSpace(parts[1])
 			if idx := strings.Index(h, ".as_view("); idx > 0 {
 				cls := strings.TrimSpace(h[:idx])
 				methods := cache.djangoViewMethods(f, text, cls, true)
 				if len(methods) == 0 {
-					if !add(backRoute{"ANY", uri, fmt.Sprintf("%s:%d %s", f, ln, cls)}) {
+					if !add(backRoute{method: "ANY", uri: uri, action: fmt.Sprintf("%s:%d %s", f, ln, cls), name: rName}) {
 						return
 					}
 				}
 				for _, m := range methods {
-					if !add(backRoute{m, uri, fmt.Sprintf("%s:%d %s.%s", f, ln, cls, strings.ToLower(m))}) {
+					if !add(backRoute{method: m, uri: uri, action: fmt.Sprintf("%s:%d %s.%s", f, ln, cls, strings.ToLower(m)), name: rName}) {
 						return
 					}
 				}
@@ -524,7 +529,7 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				methods = []string{"ANY"}
 			}
 			for _, m := range methods {
-				if !add(backRoute{m, uri, fmt.Sprintf("%s:%d %s", f, ln, h)}) {
+				if !add(backRoute{method: m, uri: uri, action: fmt.Sprintf("%s:%d %s", f, ln, h), name: rName}) {
 					return
 				}
 			}
@@ -568,7 +573,7 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 					specs = []struct{ m, u string }{{"GET", colURI}, {"GET", itemURI}}
 				}
 				for _, sp := range specs {
-					if !add(backRoute{sp.m, sp.u, fmt.Sprintf("%s:%d %s", f, ln, vs)}) {
+					if !add(backRoute{method: sp.m, uri: sp.u, action: fmt.Sprintf("%s:%d %s", f, ln, vs)}) {
 						return
 					}
 				}
@@ -695,7 +700,7 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				break
 			}
 			ln := lineAt(text, dm[0])
-			if !add(backRoute{strings.ToUpper(text[dm[4]:dm[5]]), genericURI(joinPrefix(prefix, routerPrefix[f][rName]), rawPath), fmt.Sprintf("%s:%d %s", f, ln, handler)}) {
+			if !add(backRoute{method: strings.ToUpper(text[dm[4]:dm[5]]), uri: genericURI(joinPrefix(prefix, routerPrefix[f][rName]), rawPath), action: fmt.Sprintf("%s:%d %s", f, ln, handler)}) {
 				return
 			}
 		}
@@ -898,4 +903,22 @@ func pyTables(realRoot, file string) []string {
 	pyTablesLast.root, pyTablesLast.file, pyTablesLast.raw, pyTablesLast.out = realRoot, file, raw, slices.Clone(out)
 	pyTablesMu.Unlock()
 	return out
+}
+
+var (
+	djangoAppNameRe = regexp.MustCompile(`(?m)^\s*app_name\s*=\s*['"]([^'"]+)['"]`)
+	djangoKwNameRe  = regexp.MustCompile(`\bname\s*=\s*['"]([^'"]+)['"]`)
+)
+
+// djangoPathName extracts the route name from path()/re_path() trailing arguments, prefixed with app_name: when set.
+func djangoPathName(appName string, extra []string) string {
+	for _, p := range extra {
+		if m := djangoKwNameRe.FindStringSubmatch(p); m != nil {
+			if appName != "" {
+				return appName + ":" + m[1]
+			}
+			return m[1]
+		}
+	}
+	return ""
 }

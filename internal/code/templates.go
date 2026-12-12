@@ -24,6 +24,8 @@ var (
 	tplAttrRe       = regexp.MustCompile(`(?i)([a-zA-Z_:@][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
 	bladeMethodRe   = regexp.MustCompile(`(?i)@method\s*\(\s*['"]([a-zA-Z]+)['"]\s*\)`)
 	bladeURLRe      = regexp.MustCompile(`^\{\{\s*url\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}$`)
+	bladeRouteRe    = regexp.MustCompile(`^\{\{\s*route\(\s*['"]([^'"]+)['"]`)
+	djangoURLRe     = regexp.MustCompile(`^\{%\s*url\s+['"]([^'"]+)['"]`)
 	formFieldTagRe  = regexp.MustCompile(`(?is)<(input|select|textarea)\b([^>]*)/?>`)
 	ignoredFormName = map[string]bool{
 		"_token":                     true,
@@ -51,6 +53,16 @@ func (templatesStd) Modules(base string) (map[string]*frontModule, []string, err
 	slices.Sort(files)
 	mods := map[string]*frontModule{}
 	var names []string
+	var named map[string]string
+	namedLoaded := false
+	lookup := func(key string) (string, bool) {
+		if !namedLoaded {
+			named = backendNamedRoutes(base)
+			namedLoaded = true
+		}
+		uri, ok := named[strings.ToLower(key)]
+		return uri, ok
+	}
 	for _, f := range files {
 		rel, err := filepath.Rel(base, f)
 		if err != nil {
@@ -82,7 +94,13 @@ func (templatesStd) Modules(base string) (map[string]*frontModule, []string, err
 			at:   rel + ":" + strconv.Itoa(forms[0].line),
 		})
 		for _, fm := range forms {
-			m.calls = append(m.calls, fm.method+" "+fm.action+"  "+rel+":"+strconv.Itoa(fm.line))
+			action := fm.action
+			if key := formNamedRouteKey(fm, rel); key != "" {
+				if uri, ok := lookup(key); ok {
+					action = "/" + uri
+				}
+			}
+			m.calls = append(m.calls, fm.method+" "+action+"  "+rel+":"+strconv.Itoa(fm.line))
 		}
 	}
 	return mods, names, nil
@@ -140,10 +158,13 @@ func firstSubdirOrShared(sub string) string {
 }
 
 type parsedForm struct {
-	method string
-	action string
-	line   int
-	body   string
+	method        string
+	action        string
+	aspController string
+	aspAction     string
+	hasActionAttr bool
+	line          int
+	body          string
 }
 
 // findFormOpenTag scans from offset for the next <form ...> opening tag, skipping quoted strings and template blocks so '->' inside Blade attributes does not close the tag early.
@@ -237,10 +258,13 @@ func parseTemplateForms(text string) []parsedForm {
 		}
 		action := normalizeFormAction(attrMap)
 		forms = append(forms, parsedForm{
-			method: method,
-			action: action,
-			line:   lineAt(text, start),
-			body:   body,
+			method:        method,
+			action:        action,
+			aspController: strings.TrimSpace(attrMap["asp-controller"]),
+			aspAction:     strings.TrimSpace(attrMap["asp-action"]),
+			hasActionAttr: strings.TrimSpace(attrMap["action"]) != "",
+			line:          lineAt(text, start),
+			body:          body,
 		})
 		pos = nextPos
 	}
@@ -297,6 +321,72 @@ func normalizeFormAction(attrs map[string]string) string {
 		raw = raw[:maxActionBytes]
 	}
 	return raw
+}
+
+// formNamedRouteKey extracts the named route lookup key from a Blade route(), Django {% url %}, or Razor asp-action form.
+func formNamedRouteKey(fm parsedForm, rel string) string {
+	if fm.hasActionAttr {
+		if m := bladeRouteRe.FindStringSubmatch(fm.action); m != nil {
+			return m[1]
+		}
+		if m := djangoURLRe.FindStringSubmatch(fm.action); m != nil {
+			return m[1]
+		}
+		return ""
+	}
+	if fm.aspAction != "" {
+		ctrl := fm.aspController
+		if ctrl == "" && strings.HasPrefix(rel, "Views/") {
+			if dir, _, ok := strings.Cut(strings.TrimPrefix(rel, "Views/"), "/"); ok && dir != "" {
+				ctrl = dir
+			}
+		}
+		if ctrl != "" {
+			return strings.TrimSuffix(ctrl, "Controller") + "." + fm.aspAction
+		}
+	}
+	return ""
+}
+
+// backendNamedRoutes detects the backend under base and indexes its named routes by lowercase name.
+func backendNamedRoutes(base string) map[string]string {
+	bName, _ := resolve(base, "", "laravel-modules", "laravel-std", "express", "nest", "django", "fastapi", "aspnet", "spring")
+	var back Backend
+	switch bName {
+	case "laravel-modules":
+		back = laravelModules{}
+	case "laravel-std":
+		back = laravelStd{}
+	case "django":
+		back = djangoBack{}
+	case "aspnet":
+		back = aspnetBack{}
+	default:
+		return nil
+	}
+	exts := back.Exts()
+	files, _, err := fsx.WalkFiles(base, func(n string) bool {
+		for _, ext := range exts {
+			if strings.HasSuffix(n, ext) {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return nil
+	}
+	slices.Sort(files)
+	out := map[string]string{}
+	for _, r := range back.Routes(files, fsx.Lines{}) {
+		if r.name != "" {
+			key := strings.ToLower(r.name)
+			if _, exists := out[key]; !exists {
+				out[key] = r.uri
+			}
+		}
+	}
+	return out
 }
 
 // templateFormFields reads the input/select/textarea field names of the <form> at file:line.

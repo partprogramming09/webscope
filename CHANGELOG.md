@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.44 — 2026-12-11
+
+**Named routes resolved in server-rendered `<form>` templates.** `code map`, `contract` and `flows` now resolve named route expressions to their real backend URI in Blade (`{{ route('...') }}`), Django (`{% url '...' %}` with or without `app_name`) and ASP.NET Razor (`asp-controller`/`asp-action`, defaulting controller to `Views/<X>/` when omitted).
+
+- **Backend route names (`laravel.go`, `py_back.go`, `net_back.go`).** Added `name` to `backRoute` (never printed in `map_back` or other non-template outputs): Laravel reads `->name('...')` and `Route::resource`/`apiResource` action names; Django reads `name='...'` with `app_name:` prefix; ASP.NET indexes `Controller.Action` without the `Controller` suffix.
+- **Template resolution (`templates.go`).** `templatesStd.Modules` lazily indexes named routes from the detected backend under the same root and replaces matching form actions with the normalized URI; unmatched names keep the raw expression unchanged.
+- Checked: `TestTemplatesNamedRoutes`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.43 — 2026-12-11
 
 **`templates` exact frontend adapter for server-rendered `<form>` templates (Blade, Django, ASP.NET Razor).** `code map`, `flows`, `cases` and `contract` now read HTML forms as frontend calls when `WEBSCOPE_FRONT` points to a Laravel, Django or ASP.NET project.

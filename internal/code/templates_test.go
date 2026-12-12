@@ -215,3 +215,70 @@ func TestFlowsNonLaravelHeaderAndMissingFormLine(t *testing.T) {
 		}
 	})
 }
+
+func TestTemplatesNamedRoutes(t *testing.T) {
+	cases := []struct {
+		name    string
+		fixture string
+		wants   []string
+	}{
+		{
+			name:    "blade route() resolves to real uri",
+			fixture: "blade",
+			wants:   []string{"PUT /orders/{}  resources/views/orders/edit.blade.php:1"},
+		},
+		{
+			name:    "django {% url %} with app_name resolves to real uri",
+			fixture: "django-tpl",
+			wants:   []string{"POST /orders  orders/templates/orders/named.html:1"},
+		},
+		{
+			name:    "razor asp-controller and asp-action resolves to real uri",
+			fixture: "razor",
+			wants:   []string{"POST /orders  Views/Orders/Named.cshtml:1"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join("testdata", "stacks", tc.fixture)
+			got, err := code(t, &Tool{Backend: root, Front: root}, "map", map[string]any{"module": "orders"})
+			if err != nil {
+				t.Fatalf("map error: %v", err)
+			}
+			for _, w := range tc.wants {
+				if !strings.Contains(got, w) {
+					t.Errorf("output missing %q:\n%s", w, got)
+				}
+			}
+		})
+	}
+
+	t.Run("unknown named route keeps raw expression", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "artisan"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "routes"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "routes", "web.php"), []byte("<?php\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tpl := filepath.Join(dir, "resources", "views", "orders", "unknown.blade.php")
+		if err := os.MkdirAll(filepath.Dir(tpl), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tpl, []byte(`<form method="POST" action="{{ route('does.not.exist') }}"></form>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := code(t, &Tool{Backend: dir, Front: dir}, "map", map[string]any{"module": "orders"})
+		if err != nil {
+			t.Fatalf("map error: %v", err)
+		}
+		want := "POST {{ route('does.not.exist') }}  resources/views/orders/unknown.blade.php:1"
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q:\n%s", want, got)
+		}
+	})
+}

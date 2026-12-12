@@ -1,0 +1,5 @@
+<form method="post" action="{% url 'orders:create' %}">
+  {% csrf_token %}
+  <input name="client_id" type="text">
+  <input name="total" type="number">
+</form>

@@ -57,7 +57,7 @@ func TestLaravelStdRoutes(t *testing.T) {
 	}
 	got := map[backRoute]bool{}
 	for _, r := range (laravelStd{}).Routes(files, fsx.Lines{}) {
-		got[r] = true
+		got[backRoute{method: r.method, uri: r.uri, action: r.action}] = true
 	}
 	total := 0
 	for _, f := range forms {
