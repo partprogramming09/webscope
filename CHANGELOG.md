@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.45 — 2026-12-11
+
+**`code legacy` supports `.asp`, `.aspx`, `.jsp` and `.cfm` endpoints (case-insensitive) and classifies callers as `form`, `link` or `ajax`.**
+
+- **Extensions and caller kind (`legacy.go`).** Recognizes `.php`, `.asp`, `.aspx`, `.jsp` and `.cfm` (any case) as legacy endpoints and scans them alongside `.js`, `.html` and `.htm` for callers, tagging each caller as `form` (`action=`), `link` (`href=`, `location`, `window.open`) or `ajax` (default). `rejectsOf` also matches `Response.Status = "4xx/5xx"` and `response.sendError(4xx|5xx)`.
+- **Output change (`legacy.go`, `main.go`, `docs/reference.md`).** The `code legacy` header now reads `N endpoint files` instead of `N PHP files`, and each caller entry includes its kind (`file:line form|link|ajax`). Output for `map`, `map_back`, `flows`, `contract` and `cases` is unchanged.
+- Checked: `TestLegacyListsEndpointsWithTheirCallersAndTables`, `TestLegacyBeyondPHPAndCallerKinds`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.44 — 2026-12-11
 
 **Named routes resolved in server-rendered `<form>` templates.** `code map`, `contract` and `flows` now resolve named route expressions to their real backend URI in Blade (`{{ route('...') }}`), Django (`{% url '...' %}` with or without `app_name`) and ASP.NET Razor (`asp-controller`/`asp-action`, defaulting controller to `Views/<X>/` when omitted).

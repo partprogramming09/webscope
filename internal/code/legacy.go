@@ -14,11 +14,11 @@ import (
 )
 
 var (
-	phpMention  = regexp.MustCompile(`['"]([A-Za-z0-9_./-]+\.php)\b`)
-	sqlTable    = regexp.MustCompile("(?i)\\b(delete\\s+from|insert\\s+(?:ignore\\s+)?into|replace\\s+into|update|from|join)\\s+`?([a-z_][a-z0-9_]*)")
-	onDuplicate = regexp.MustCompile(`(?i)on\s+duplicate\s+key\s+update`)
-	newTable    = regexp.MustCompile(`-> table (\w+)`)
-	notTables   = map[string]bool{"select": true, "set": true, "dual": true, "where": true, "values": true, "as": true, "table": true, "information_schema": true, "lateral": true}
+	legacyMention = regexp.MustCompile(`(?i)['"]([A-Za-z0-9_./-]+\.(?:php|aspx|asp|jsp|cfm))\b`)
+	sqlTable      = regexp.MustCompile("(?i)\\b(delete\\s+from|insert\\s+(?:ignore\\s+)?into|replace\\s+into|update|from|join)\\s+`?([a-z_][a-z0-9_]*)")
+	onDuplicate   = regexp.MustCompile(`(?i)on\s+duplicate\s+key\s+update`)
+	newTable      = regexp.MustCompile(`-> table (\w+)`)
+	notTables     = map[string]bool{"select": true, "set": true, "dual": true, "where": true, "values": true, "as": true, "table": true, "information_schema": true, "lateral": true}
 )
 
 // legacySide is a PHP file of the legacy with the pages that call it and the tables its SQL names.
@@ -81,8 +81,8 @@ func listDirs(rel string, ents []os.DirEntry) string {
 	return fmt.Sprintf(" (folders in %s: %s)", echo(rel), strings.Join(names, ", "))
 }
 
-// rejectCall matches the PHP statements that stop a request: a throw, die or exit, and an explicit 4xx or 5xx status.
-var rejectCall = regexp.MustCompile(`(?i)\b(throw\s+new\s+\w+|die\s*\(|exit\s*\(|http_response_code\s*\(\s*[45]\d\d|header\s*\(\s*['"]HTTP/[\d.]+\s+[45]\d\d)`)
+// rejectCall matches statements that stop a request: a throw, die or exit, and an explicit 4xx or 5xx status.
+var rejectCall = regexp.MustCompile(`(?i)\b(throw\s+new\s+\w+|die\s*\(|exit\s*\(|http_response_code\s*\(\s*[45]\d\d|header\s*\(\s*['"]HTTP/[\d.]+\s+[45]\d\d|response\.status\s*=\s*['"][45]\d\d|response\.senderror\s*\(\s*[45]\d\d)`)
 
 // rejectsOf is the lines of a PHP file that stop a request, as «line: text» with the text cut; comment lines are skipped.
 func rejectsOf(file string, all fsx.Lines) []string {
@@ -137,7 +137,26 @@ func tablesOf(file string, all fsx.Lines) (writes, reads []string) {
 	return writes, onlyRead
 }
 
-// legacy lists the PHP endpoints of a legacy folder with their callers and tables and, with module, compares those tables with the new module's: a text estimate.
+// isLegacyEndpoint reports whether name has a supported legacy server-page extension.
+func isLegacyEndpoint(name string) bool {
+	n := strings.ToLower(name)
+	return strings.HasSuffix(n, ".php") || strings.HasSuffix(n, ".asp") || strings.HasSuffix(n, ".aspx") || strings.HasSuffix(n, ".jsp") || strings.HasSuffix(n, ".cfm")
+}
+
+// callerKind classifies a legacy endpoint reference from the line text before the mention.
+func callerKind(before string) string {
+	b := strings.ToLower(before)
+	switch {
+	case strings.Contains(b, "action="):
+		return "form"
+	case strings.Contains(b, "href=") || strings.Contains(b, "location") || strings.Contains(b, "window.open"):
+		return "link"
+	default:
+		return "ajax"
+	}
+}
+
+// legacy lists the endpoints of a legacy folder with their callers and tables and, with module, compares those tables with the new module's: a text estimate.
 func (c *Tool) legacy(args map[string]any) (string, error) {
 	// shortcut: only the endpoint file is read, not its includes; follow them if tables are missing from a real answer
 	path := input.Str(args, "path")
@@ -146,8 +165,11 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 		return "", err
 	}
 	files, _, err := fsx.WalkFiles(real, func(n string) bool {
+		if isLegacyEndpoint(n) {
+			return true
+		}
 		n = strings.ToLower(n)
-		return strings.HasSuffix(n, ".php") || strings.HasSuffix(n, ".js") || strings.HasSuffix(n, ".html") || strings.HasSuffix(n, ".htm")
+		return strings.HasSuffix(n, ".js") || strings.HasSuffix(n, ".html") || strings.HasSuffix(n, ".htm")
 	})
 	if err != nil {
 		return "", err
@@ -155,9 +177,10 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 	all := fsx.Lines{}
 	wantRejects, _ := args["rejects"].(bool)
 	sides := map[string]*legacySide{}
+	sidesLower := map[string]*legacySide{}
 	var order []string
 	for _, f := range files {
-		if rel, ok := strings.CutPrefix(f, dir+string(filepath.Separator)); ok && strings.HasSuffix(strings.ToLower(f), ".php") {
+		if rel, ok := strings.CutPrefix(f, dir+string(filepath.Separator)); ok && isLegacyEndpoint(f) {
 			rel = filepath.ToSlash(rel)
 			s := &legacySide{rel: rel}
 			s.writes, s.reads = tablesOf(f, all)
@@ -166,22 +189,29 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 				s.rejects = rejectsOf(f, all)
 			}
 			sides[rel] = s
+			sidesLower[strings.ToLower(rel)] = s
 			order = append(order, rel)
 		}
 	}
 	slices.Sort(order)
 	base := filepath.Base(dir)
-	for _, h := range fsx.Grep(phpMention, files, all) {
+	for _, h := range fsx.Grep(legacyMention, files, all) {
 		inside := strings.HasPrefix(h.File, dir+string(filepath.Separator))
-		where := fmt.Sprintf("%s:%d", filepath.ToSlash(strings.TrimPrefix(h.File, real+string(filepath.Separator))), h.Line)
-		for _, m := range phpMention.FindAllStringSubmatch(h.Text, -1) {
+		locPrefix := fmt.Sprintf("%s:%d", filepath.ToSlash(strings.TrimPrefix(h.File, real+string(filepath.Separator))), h.Line)
+		for _, loc := range legacyMention.FindAllStringSubmatchIndex(h.Text, -1) {
+			target := h.Text[loc[2]:loc[3]]
 			var rel string
-			if i := strings.Index(m[1], base+"/"); i >= 0 && (i == 0 || m[1][i-1] == '/') {
-				rel = m[1][i+len(base)+1:]
+			if i := strings.Index(strings.ToLower(target), strings.ToLower(base)+"/"); i >= 0 && (i == 0 || target[i-1] == '/') {
+				rel = target[i+len(base)+1:]
 			} else if inside {
-				rel = strings.TrimPrefix(m[1], "./")
+				rel = strings.TrimPrefix(target, "./")
 			}
-			if s := sides[rel]; s != nil && !strings.HasPrefix(h.File, filepath.Join(dir, filepath.FromSlash(rel))) && !slicesContains(s.callers, where) {
+			s := sides[rel]
+			if s == nil {
+				s = sidesLower[strings.ToLower(rel)]
+			}
+			where := locPrefix + " " + callerKind(h.Text[:loc[0]])
+			if s != nil && !strings.HasPrefix(h.File, filepath.Join(dir, filepath.FromSlash(s.rel))) && !slicesContains(s.callers, where) {
 				s.callers = append(s.callers, where)
 			}
 		}
@@ -219,7 +249,7 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 		}
 		lines = append(lines, l)
 	}
-	out := []string{fmt.Sprintf("Legacy of «%s»: %d PHP files, %d with a caller. Text estimate: SQL built from variables or kept in an included file is missed. W = writes, R = only reads.", echo(path), len(order), len(called)), "## endpoints"}
+	out := []string{fmt.Sprintf("Legacy of «%s»: %d endpoint files, %d with a caller. Text estimate: SQL built from variables or kept in an included file is missed. W = writes, R = only reads.", echo(path), len(order), len(called)), "## endpoints"}
 	var tail []string
 	if len(orphans) > 0 {
 		more := ""
