@@ -420,6 +420,16 @@ func TestPyReviewFindings(t *testing.T) {
 				want:   []string{"api GET ok"},
 				forbid: []string{"from-conftest", "from-settings"},
 			},
+			{
+				name: "13_fastapi_skips_docstring_decorators",
+				files: map[string]string{
+					"requirements.txt": "fastapi==0.115.0\n",
+					"app/main.py":      "from fastapi import FastAPI\napp = FastAPI()\n\"\"\"\n@app.get('/ghost-real')\n\"\"\"\n@app.get('/real')\ndef real(): pass\n",
+				},
+				query:  "real",
+				want:   []string{"api GET real -> app/main.py:6 real"},
+				forbid: []string{"ghost-real"},
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -560,6 +570,18 @@ func TestPyReviewFindings(t *testing.T) {
 		})
 		if got := Detect(root); got.Adapter != "" {
 			t.Errorf("Detect matched non-exact packages: %+v", got)
+		}
+		rootReqComment := genTree(t, map[string]string{
+			"requirements.txt": "fastapi==0.1\n# migrated from django\n",
+		})
+		if got := Detect(rootReqComment); got.Adapter != "fastapi" {
+			t.Errorf("Detect(requirements.txt with django comment) = %+v, want fastapi", got)
+		}
+		rootPyprojDesc := genTree(t, map[string]string{
+			"pyproject.toml": "[project]\nname = \"shop\"\ndescription = \"Rewrite of the old django shop\"\ndependencies = [\"fastapi\"]\n",
+		})
+		if got := Detect(rootPyprojDesc); got.Adapter != "fastapi" {
+			t.Errorf("Detect(pyproject.toml with django in description) = %+v, want fastapi", got)
 		}
 	})
 }

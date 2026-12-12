@@ -665,7 +665,8 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		if len(pIdx) == 0 {
 			return
 		}
-		for _, dm := range fastapiDecRe.FindAllStringSubmatchIndex(text, -1) {
+		clean := pyBlankTripleQuotes(text)
+		for _, dm := range fastapiDecRe.FindAllStringSubmatchIndex(clean, -1) {
 			rName := text[dm[2]:dm[3]]
 			if routerVar != "" {
 				if rName != routerVar {
@@ -699,6 +700,46 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			}
 		}
 	})
+}
+
+// pyBlankTripleQuotes replaces triple-quoted string contents with spaces while preserving byte offsets and newlines.
+func pyBlankTripleQuotes(src string) string {
+	b := []byte(src)
+	var triple byte
+	for i := 0; i < len(b); i++ {
+		if triple != 0 {
+			if b[i] == '\\' && i+1 < len(b) {
+				b[i] = ' '
+				if b[i+1] != '\n' {
+					b[i+1] = ' '
+				}
+				i++
+				continue
+			}
+			if i+2 < len(b) && b[i] == triple && b[i+1] == triple && b[i+2] == triple {
+				b[i], b[i+1], b[i+2] = ' ', ' ', ' '
+				i += 2
+				triple = 0
+				continue
+			}
+			if b[i] != '\n' {
+				b[i] = ' '
+			}
+			continue
+		}
+		if b[i] == '#' {
+			for i < len(b) && b[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if (b[i] == '"' || b[i] == '\'') && i+2 < len(b) && b[i+1] == b[i] && b[i+2] == b[i] {
+			triple = b[i]
+			b[i], b[i+1], b[i+2] = ' ', ' ', ' '
+			i += 2
+		}
+	}
+	return string(b)
 }
 
 func pyStripCommentsAndDocstrings(src string) string {

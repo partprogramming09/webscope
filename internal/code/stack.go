@@ -42,13 +42,70 @@ var nodeMarkers = []struct{ dep, label string }{
 	{"koa", "koa"}, {"@angular/core", "angular"},
 }
 
-var pyMarkers = []struct {
-	name string
-	re   *regexp.Regexp
-}{
-	{"django", regexp.MustCompile(`(?m)(?:^|['"\s,])django(?:['"\s\[=<>!~;,\r\n]|$)`)},
-	{"fastapi", regexp.MustCompile(`(?m)(?:^|['"\s,])fastapi(?:['"\s\[=<>!~;,\r\n]|$)`)},
-	{"flask", regexp.MustCompile(`(?m)(?:^|['"\s,])flask(?:['"\s\[=<>!~;,\r\n]|$)`)},
+var (
+	pyMarkers     = []string{"django", "fastapi", "flask"}
+	pyPkgLeadRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*`)
+	pyTomlKeyRe   = regexp.MustCompile(`^\s*([a-z0-9][a-z0-9._-]*)\s*=`)
+	pyTomlQuoteRe = regexp.MustCompile(`['"]([^'"]+)['"]`)
+)
+
+func pyDepNames(pyFile, raw string) map[string]bool {
+	deps := map[string]bool{}
+	lines := strings.Split(strings.ToLower(raw), "\n")
+	if pyFile == "requirements.txt" {
+		for _, line := range lines {
+			if i := strings.IndexByte(line, '#'); i >= 0 {
+				line = line[:i]
+			}
+			line = strings.TrimSpace(line)
+			if m := pyPkgLeadRe.FindString(line); m != "" {
+				deps[m] = true
+			}
+		}
+		return deps
+	}
+	inPoetry, inDepsList := false, false
+	for _, line := range lines {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") && !inDepsList {
+			sec := strings.TrimSpace(t[1 : len(t)-1])
+			inPoetry = sec == "tool.poetry.dependencies"
+			continue
+		}
+		if inPoetry {
+			if m := pyTomlKeyRe.FindStringSubmatch(t); m != nil {
+				deps[m[1]] = true
+			}
+			continue
+		}
+		if !inDepsList {
+			if k, rest, ok := strings.Cut(t, "="); ok && strings.TrimSpace(k) == "dependencies" {
+				if idx := strings.IndexByte(rest, '['); idx >= 0 {
+					t = rest[idx+1:]
+					inDepsList = true
+				}
+			}
+		}
+		if inDepsList {
+			seg := t
+			if end := strings.IndexByte(seg, ']'); end >= 0 {
+				seg = seg[:end]
+				inDepsList = false
+			}
+			for _, qm := range pyTomlQuoteRe.FindAllStringSubmatch(seg, -1) {
+				if m := pyPkgLeadRe.FindString(strings.TrimSpace(qm[1])); m != "" {
+					deps[m] = true
+				}
+			}
+		}
+	}
+	return deps
 }
 
 // npmDeps are the dependency names of the package.json of root, or nil: a file that is not JSON says nothing.
@@ -104,13 +161,13 @@ func Detect(root string) Found {
 	}
 	for _, pyFile := range []string{"pyproject.toml", "requirements.txt"} {
 		if raw, err := os.ReadFile(filepath.Join(root, pyFile)); err == nil {
-			low := strings.ToLower(string(raw))
+			pyDeps := pyDepNames(pyFile, string(raw))
 			for _, p := range pyMarkers {
-				if p.re.MatchString(low) {
-					if p.name == "django" || p.name == "fastapi" {
-						return Found{p.name, p.name, pyFile + " " + p.name}
+				if pyDeps[p] {
+					if p == "django" || p == "fastapi" {
+						return Found{p, p, pyFile + " " + p}
 					}
-					return Found{"generic", p.name, pyFile + " " + p.name}
+					return Found{"generic", p, pyFile + " " + p}
 				}
 			}
 		}
