@@ -159,6 +159,121 @@ func TestNetAndSpringEdgeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("routes-review-fixes", func(t *testing.T) {
+		// Finding 4: backend under build/ directory (absolute path contains "build")
+		buildRoot := filepath.Join(t.TempDir(), "build", "app")
+		if err := os.MkdirAll(buildRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(buildRoot, "App.csproj"), []byte(`<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(buildRoot, "Program.cs"), []byte("app.MapGet(\"/ok\", H);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := (&Tool{Backend: buildRoot}).mapBack(map[string]any{"query": "ok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "api GET ok -> Program.cs:") {
+			t.Errorf("backend under build/ should find routes, got:\n%s", out)
+		}
+
+		// Finding 4 (node): express backend under tests/ directory
+		nodeRoot := filepath.Join(t.TempDir(), "tests", "app")
+		if err := os.MkdirAll(nodeRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nodeRoot, "package.json"), []byte(`{"dependencies":{"express":"4.0.0"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nodeRoot, "app.js"), []byte("const app = express(); app.get('/ok', h);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		outNode, err := (&Tool{Backend: nodeRoot}).mapBack(map[string]any{"query": "ok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(outNode, "api GET ok -> app.js:") {
+			t.Errorf("express backend under tests/ should find routes, got:\n%s", outNode)
+		}
+
+		// Findings 7, 9, 10 (Spring): produces/consumes, one-line @GetMapping, brace in string
+		spDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(spDir, "pom.xml"), []byte(`<project>org.springframework.boot</project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		spCtrl := `@RestController
+@RequestMapping("/api/orders")
+public class OrderController {
+    @GetMapping(value = "/list", produces = "application/json")
+    public String list() { return "{"; }
+
+    @PostMapping(consumes = "application/json")
+    public String create() { return "ok"; }
+
+    @GetMapping("/ping") public String ping() { return "pong"; }
+
+    @GetMapping("/after")
+    public String after() { return "after"; }
+}
+`
+		if err := os.WriteFile(filepath.Join(spDir, "OrderController.java"), []byte(spCtrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		spOut, err := (&Tool{Backend: spDir}).mapBack(map[string]any{"query": "orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"api GET orders/list -> OrderController.java:",
+			"api POST orders -> OrderController.java:",
+			"api GET orders/ping -> OrderController.java:",
+			"api GET orders/after -> OrderController.java:",
+		} {
+			if !strings.Contains(spOut, want) {
+				t.Errorf("spring routes missing %q in:\n%s", want, spOut)
+			}
+		}
+		if strings.Contains(spOut, "application/json") {
+			t.Errorf("spring routes leaked produces/consumes literal:\n%s", spOut)
+		}
+
+		// Findings 8, 10 (ASP.NET): Name = "GetWeather", brace in string
+		csDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(csDir, "App.csproj"), []byte(`<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		csCtrl := `[ApiController]
+[Route("[controller]")]
+public class WeatherController : ControllerBase {
+    [HttpGet(Name = "GetWeather")]
+    public string Get() { return "{"; }
+
+    [HttpGet("next")]
+    public string Next() { return "ok"; }
+}
+`
+		if err := os.WriteFile(filepath.Join(csDir, "WeatherController.cs"), []byte(csCtrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		csOut, err := (&Tool{Backend: csDir}).mapBack(map[string]any{"query": "weather"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"api GET weather -> WeatherController.cs:",
+			"api GET weather/next -> WeatherController.cs:",
+		} {
+			if !strings.Contains(csOut, want) {
+				t.Errorf("aspnet routes missing %q in:\n%s", want, csOut)
+			}
+		}
+		if strings.Contains(csOut, "GetWeather") {
+			t.Errorf("aspnet routes leaked Name= parameter:\n%s", csOut)
+		}
+	})
+
 	t.Run("oversized-file-skipped", func(t *testing.T) {
 		d := t.TempDir()
 		big := strings.Repeat("// pad\n", fsx.MaxBytes/7+100) + "\napp.MapGet(\"/big\", H);\n"
@@ -166,7 +281,7 @@ func TestNetAndSpringEdgeCases(t *testing.T) {
 		if err := os.WriteFile(p, []byte(big), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if rs, _ := aspnetRoutesCapped([]string{p}); len(rs) != 0 {
+		if rs, _ := aspnetRoutesCapped(d, []string{p}); len(rs) != 0 {
 			t.Errorf("oversized file produced %d routes, want 0", len(rs))
 		}
 	})
@@ -199,7 +314,7 @@ func TestNetAndSpringEdgeCases(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		_, _ = aspnetRoutesCapped([]string{cs})
+		_, _ = aspnetRoutesCapped(d, []string{cs})
 		if dur := time.Since(start); dur > maxHostileWalk {
 			t.Errorf("aspnet 300k unclosed [HttpGet( took %v, want <%v", dur, maxHostileWalk)
 		}
@@ -209,7 +324,7 @@ func TestNetAndSpringEdgeCases(t *testing.T) {
 			t.Fatal(err)
 		}
 		start = time.Now()
-		_, _ = springRoutesCapped([]string{java})
+		_, _ = springRoutesCapped(d, []string{java})
 		if dur := time.Since(start); dur > maxHostileWalk {
 			t.Errorf("spring 300k unclosed @GetMapping( took %v, want <%v", dur, maxHostileWalk)
 		}

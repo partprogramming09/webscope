@@ -24,16 +24,23 @@ func (springBack) Exact() bool    { return true }
 func (springBack) Exts() []string { return []string{".java"} }
 func isJvmNetBack(b Backend) bool { return b.Name() == "aspnet" || b.Name() == "spring" }
 func (aspnetBack) Routes(files []string, _ fsx.Lines) []backRoute {
-	r, _ := aspnetRoutesCapped(files)
+	r, _ := aspnetRoutesCapped("", files)
 	return r
 }
 func (springBack) Routes(files []string, _ fsx.Lines) []backRoute {
-	r, _ := springRoutesCapped(files)
+	r, _ := springRoutesCapped("", files)
 	return r
 }
 
-func isNetSource(f string) bool {
-	b, slash := strings.ToLower(filepath.Base(f)), strings.ToLower(filepath.ToSlash(f))
+func isNetSource(root, f string) bool {
+	b := strings.ToLower(filepath.Base(f))
+	checkPath := f
+	if root != "" {
+		if rel, err := filepath.Rel(root, f); err == nil {
+			checkPath = rel
+		}
+	}
+	slash := strings.ToLower(filepath.ToSlash(checkPath))
 	if strings.HasSuffix(b, "tests.cs") || strings.HasSuffix(b, "test.cs") || strings.HasSuffix(b, "test.java") || strings.HasSuffix(b, "tests.java") ||
 		strings.Contains(slash, "/src/test/") || strings.HasPrefix(slash, "src/test/") {
 		return false
@@ -46,9 +53,9 @@ func isNetSource(f string) bool {
 	return true
 }
 
-func eachNetFile(files []string, fn func(f, clean string) bool) {
+func eachNetFile(root string, files []string, fn func(f, clean string) bool) {
 	for _, f := range files {
-		if isNetSource(f) {
+		if isNetSource(root, f) {
 			if raw, ok := readNodeFile(f); ok && !fn(f, stripNetCommentsAndText(raw)) {
 				return
 			}
@@ -205,9 +212,133 @@ func offsetToLine(offs []int, pos int) int {
 	return lo + 1
 }
 
+func countCodeBraces(line string) (open, close int) {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case '{':
+			open++
+		case '}':
+			close++
+		}
+	}
+	return open, close
+}
+
+func aspnetAttrTemplate(args string) string {
+	for _, part := range splitTopLevel(args) {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		if k, v, ok := strings.Cut(p, "="); ok {
+			if strings.EqualFold(strings.TrimSpace(k), "template") {
+				if q := firstQuoted(v); q != "" {
+					return q
+				}
+			}
+			continue
+		}
+		if q := firstQuoted(p); q != "" {
+			return q
+		}
+	}
+	return ""
+}
+
+func springMappingPaths(args string) []string {
+	var paths []string
+	for _, part := range splitTopLevel(args) {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		if k, v, ok := strings.Cut(p, "="); ok {
+			key := strings.TrimSpace(k)
+			if key == "value" || key == "path" {
+				paths = append(paths, allQuoted(v)...)
+			}
+			continue
+		}
+		paths = append(paths, allQuoted(p)...)
+	}
+	if len(paths) == 0 {
+		return []string{""}
+	}
+	return paths
+}
+
+// stripLeadingJavaAnns removes leading @Annotation or @Annotation(...) prefixes from a single line.
+func stripLeadingJavaAnns(line string) string {
+	s := strings.TrimSpace(line)
+	for strings.HasPrefix(s, "@") {
+		i := 1
+		for i < len(s) && (unicode.IsLetter(rune(s[i])) || unicode.IsDigit(rune(s[i])) || s[i] == '_' || s[i] == '.') {
+			i++
+		}
+		if i == 1 {
+			break
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '(' {
+			depth := 0
+			var quote byte
+			closed := false
+			for j := i; j < len(s); j++ {
+				ch := s[j]
+				if quote != 0 {
+					if ch == '\\' && j+1 < len(s) {
+						j++
+						continue
+					}
+					if ch == quote {
+						quote = 0
+					}
+					continue
+				}
+				switch ch {
+				case '"', '\'':
+					quote = ch
+				case '(':
+					depth++
+				case ')':
+					depth--
+					if depth == 0 {
+						i = j + 1
+						closed = true
+					}
+				}
+				if closed {
+					break
+				}
+			}
+			if !closed {
+				return ""
+			}
+		}
+		s = strings.TrimSpace(s[i:])
+	}
+	return s
+}
+
 type netAttr struct{ kind, tpl string }
 
-func aspnetRoutesCapped(files []string) ([]backRoute, bool) {
+func aspnetRoutesCapped(root string, files []string) ([]backRoute, bool) {
 	var routes []backRoute
 	capped := false
 	add := func(r backRoute) bool {
@@ -218,7 +349,7 @@ func aspnetRoutesCapped(files []string) ([]backRoute, bool) {
 		routes = append(routes, r)
 		return true
 	}
-	eachNetFile(files, func(f, clean string) bool {
+	eachNetFile(root, files, func(f, clean string) bool {
 		parens, offs, groups := indexParens(clean), lineOffsets(clean), map[string]string{}
 		for _, m := range csMapGroupRe.FindAllStringSubmatchIndex(clean, -1) {
 			if args, _, ok := parens.block(clean, m[1]-1); ok {
@@ -254,7 +385,7 @@ func aspnetRoutesCapped(files []string) ([]backRoute, bool) {
 				tpl := ""
 				if m[4] >= 0 {
 					if args, _, ok := parens.block(clean, lineOff+m[5]-1); ok {
-						tpl = firstQuoted(args)
+						tpl = aspnetAttrTemplate(args)
 					}
 				}
 				pending = append(pending, netAttr{kind: line[m[2]:m[3]], tpl: tpl})
@@ -294,8 +425,9 @@ func aspnetRoutesCapped(files []string) ([]backRoute, bool) {
 					pending = nil
 				}
 			}
-			braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-			if classDepth >= 0 && braceDepth <= classDepth && strings.Contains(line, "}") {
+			openB, closeB := countCodeBraces(line)
+			braceDepth += openB - closeB
+			if classDepth >= 0 && braceDepth <= classDepth && closeB > 0 {
 				className, classPrefix, classDepth, pending = "", "", -1, nil
 			}
 		}
@@ -304,7 +436,7 @@ func aspnetRoutesCapped(files []string) ([]backRoute, bool) {
 	return routes, capped
 }
 
-func springRoutesCapped(files []string) ([]backRoute, bool) {
+func springRoutesCapped(root string, files []string) ([]backRoute, bool) {
 	var routes []backRoute
 	capped := false
 	add := func(r backRoute) bool {
@@ -315,7 +447,7 @@ func springRoutesCapped(files []string) ([]backRoute, bool) {
 		routes = append(routes, r)
 		return true
 	}
-	eachNetFile(files, func(f, clean string) bool {
+	eachNetFile(root, files, func(f, clean string) bool {
 		parens, offs := indexParens(clean), lineOffsets(clean)
 		type spAnn struct {
 			kind         string
@@ -346,10 +478,7 @@ func springRoutesCapped(files []string) ([]backRoute, bool) {
 						verbs = []string{"ANY"}
 					}
 				}
-				paths := allQuoted(args)
-				if len(paths) == 0 {
-					paths = []string{""}
-				}
+				paths := springMappingPaths(args)
 				pending = append(pending, spAnn{kind: kind, paths: paths, verbs: verbs})
 			}
 			if cm := netClassRe.FindStringSubmatch(line); cm != nil && classDepth < 0 {
@@ -361,7 +490,7 @@ func springRoutesCapped(files []string) ([]backRoute, bool) {
 				}
 				pending, classDepth = nil, braceDepth
 			} else if isCtrl && className != "" && braceDepth == classDepth+1 && len(pending) > 0 {
-				if t := strings.TrimSpace(line); !strings.HasPrefix(t, "@") {
+				if t := stripLeadingJavaAnns(line); t != "" {
 					if mm := spMethodRe.FindStringSubmatch(t); mm != nil {
 						for _, a := range pending {
 							for _, cp := range classPrefixes {
@@ -378,8 +507,9 @@ func springRoutesCapped(files []string) ([]backRoute, bool) {
 					}
 				}
 			}
-			braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-			if classDepth >= 0 && braceDepth <= classDepth && strings.Contains(line, "}") {
+			openB, closeB := countCodeBraces(line)
+			braceDepth += openB - closeB
+			if classDepth >= 0 && braceDepth <= classDepth && closeB > 0 {
 				className, isCtrl, classDepth, classPrefixes, pending = "", false, -1, nil, nil
 			}
 		}
@@ -423,9 +553,9 @@ func nativeQueryTables(clean string, dst map[string]bool) {
 	}
 }
 
-func buildAspnetTableIdx(files []string) netTableIdx {
+func buildAspnetTableIdx(root string, files []string) netTableIdx {
 	idx, dbSets := netTableIdx{propTable: map[string]string{}, entityTable: map[string]string{}}, map[string]string{}
-	eachNetFile(files, func(_, clean string) bool {
+	eachNetFile(root, files, func(_, clean string) bool {
 		for _, m := range csToTableRe.FindAllStringSubmatch(clean, -1) {
 			idx.entityTable[m[1]] = m[2]
 		}
@@ -473,14 +603,14 @@ func aspnetTables(idx netTableIdx, file string) []string {
 	return sortedKeys(seen)
 }
 
-func buildSpringTableIdx(files []string) netTableIdx {
+func buildSpringTableIdx(root string, files []string) netTableIdx {
 	idx := netTableIdx{entityTable: map[string]string{}, repoTables: map[string][]string{}}
 	type repoInfo struct {
 		name, entity string
 		native       map[string]bool
 	}
 	var repos []repoInfo
-	eachNetFile(files, func(_, clean string) bool {
+	eachNetFile(root, files, func(_, clean string) bool {
 		if spEntityRe.MatchString(clean) {
 			if cm := netClassRe.FindStringSubmatch(clean); cm != nil {
 				tbl := toSnakeCase(cm[1])
@@ -526,9 +656,9 @@ func springTables(idx netTableIdx, file string) []string {
 }
 
 func netTableFiles(back Backend, table string, files []string) ([]string, []string) {
-	idx := buildSpringTableIdx(files)
+	idx := buildSpringTableIdx("", files)
 	if back.Name() == "aspnet" {
-		idx = buildAspnetTableIdx(files)
+		idx = buildAspnetTableIdx("", files)
 	}
 	tokens := []string{table}
 	var models, used []string
@@ -549,7 +679,7 @@ func netTableFiles(back Backend, table string, files []string) ([]string, []stri
 			}
 		}
 	}
-	eachNetFile(files, func(f, clean string) bool {
+	eachNetFile("", files, func(f, clean string) bool {
 		for _, tok := range tokens {
 			if strings.Contains(clean, tok) {
 				used = append(used, f)

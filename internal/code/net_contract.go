@@ -71,7 +71,7 @@ func findNetType(root string, exts []string, name string, isCS bool) (file, base
 	if err != nil {
 		return
 	}
-	eachNetFile(files, func(f, clean string) bool {
+	eachNetFile(root, files, func(f, clean string) bool {
 		recRe, clsRe := spRecordDeclRe, spClassDeclRe
 		if isCS {
 			recRe, clsRe = csRecordDeclRe, csClassDeclRe
