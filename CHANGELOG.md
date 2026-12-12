@@ -8,8 +8,9 @@ One entry per version, newest first. Tool names are `query`, `page`, `check` and
 
 - **Django (`py_contract.go`).** Follows `serializer_class = XSerializer` or `XSerializer(data=request.data)` in CBVs, ViewSets and function views to the serializer class under `WEBSCOPE_BACKEND`, reading declared `serializers.*Field(required=False, allow_null=True)` fields and `ModelSerializer` `Meta.fields` (marking undeclared `Meta.fields` and `fields='__all__'` as `literal=false`).
 - **FastAPI (`py_contract.go`).** Reads the handler's Pydantic `BaseModel` parameter (local or imported under `WEBSCOPE_BACKEND`), including one level of local `BaseModel` inheritance; marks `Optional[…]`, `X | None` and defaulted fields as optional, and `Optional[…]`/`| None` as nullable.
-- **`contract` dispatch.** Passes `root` to `djangoRoutesCapped` and `fastapiRoutesCapped` and matches `ANY` routes in `pickRoute`.
-- Checked: `TestPyContract`, `TestPyFlowsAndCases`, `go vet`, `gofmt`, `go test -race`.
+- **`contract` dispatch.** Passes `root` to `djangoRoutesCapped` and `fastapiRoutesCapped` and matches `ANY` routes in `pickRoute` (only when no exact-method route fits); non-Laravel missing-route and incomplete-rule notices no longer cite Laravel (`Routes/*.php`, `array_merge`, `parent::rules()`).
+- **Review fixes.** FastAPI multiline decorators and per-variable `include_router` prefixes; Django `include(router.urls)`/`include((router.urls, 'ns'))`/`include(var)` without ghost routes, `<X>Router(` guard on `.register(`, `@require_GET`/`@require_POST`/`@require_http_methods` and DRF generic views, `consumers` resolving Django/SQLAlchemy models, `pyTables` ignoring comments/docstrings and `models/` subpackages, DRF `read_only=True`/`default=`, `isPySource` skipping `conftest.py`/`settings*.py`, exact `django`/`fastapi` package detection in `Detect`, and DoS caps (`maxParenScan` in `parenBlock`, per-walk import/index cache, and `pyTables` last-file cache).
+- Checked: `TestPyContract`, `TestPyFlowsAndCases`, `TestPyReviewFindings`, `go vet`, `gofmt`, `go test -race`.
 
 ## 0.7.38 — 2026-12-11
 

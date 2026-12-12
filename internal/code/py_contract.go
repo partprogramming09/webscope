@@ -131,7 +131,11 @@ func parseDRFSerializer(name, file, text string, body []string) ruleSet {
 		}
 		if fm := drfFieldDeclRe.FindStringSubmatch(line); fm != nil {
 			fName, args := fm[1], fm[2]
-			req := !strings.Contains(args, "required=False") && !strings.Contains(args, "required = False")
+			if strings.Contains(args, "read_only=True") || strings.Contains(args, "read_only = True") {
+				continue
+			}
+			req := !strings.Contains(args, "required=False") && !strings.Contains(args, "required = False") &&
+				!strings.Contains(args, "default=") && !strings.Contains(args, "default =")
 			null := strings.Contains(args, "allow_null=True") || strings.Contains(args, "allow_null = True")
 			declared[fName] = true
 			rs.rules = append(rs.rules, rule{name: fName, required: req, nullable: null, line: startLine + i + 1})

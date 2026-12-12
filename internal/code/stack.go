@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -41,7 +42,14 @@ var nodeMarkers = []struct{ dep, label string }{
 	{"koa", "koa"}, {"@angular/core", "angular"},
 }
 
-var pyMarkers = []string{"django", "fastapi", "flask"}
+var pyMarkers = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"django", regexp.MustCompile(`(?m)(?:^|['"\s,])django(?:['"\s\[=<>!~;,\r\n]|$)`)},
+	{"fastapi", regexp.MustCompile(`(?m)(?:^|['"\s,])fastapi(?:['"\s\[=<>!~;,\r\n]|$)`)},
+	{"flask", regexp.MustCompile(`(?m)(?:^|['"\s,])flask(?:['"\s\[=<>!~;,\r\n]|$)`)},
+}
 
 // npmDeps are the dependency names of the package.json of root, or nil: a file that is not JSON says nothing.
 func npmDeps(root string) map[string]bool {
@@ -98,11 +106,11 @@ func Detect(root string) Found {
 		if raw, err := os.ReadFile(filepath.Join(root, pyFile)); err == nil {
 			low := strings.ToLower(string(raw))
 			for _, p := range pyMarkers {
-				if strings.Contains(low, p) {
-					if p == "django" || p == "fastapi" {
-						return Found{p, p, pyFile + " " + p}
+				if p.re.MatchString(low) {
+					if p.name == "django" || p.name == "fastapi" {
+						return Found{p.name, p.name, pyFile + " " + p.name}
 					}
-					return Found{"generic", p, pyFile + " " + p}
+					return Found{"generic", p.name, pyFile + " " + p.name}
 				}
 			}
 		}

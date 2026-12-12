@@ -173,17 +173,23 @@ func joinPrefix(a, b string) string {
 	return strings.Trim(strings.Trim(a, "/")+"/"+strings.Trim(b, "/"), "/")
 }
 
+const maxParenScan = 64 * 1024 // bytes scanned forward from '(' before giving up
+
 // parenBlock returns the substring inside the matching ( ... ) starting at openIdx, plus the index after ')'.
 func parenBlock(text string, openIdx int) (string, int, bool) {
 	if openIdx < 0 || openIdx >= len(text) || text[openIdx] != '(' {
 		return "", 0, false
 	}
+	limit := len(text)
+	if limit > openIdx+maxParenScan {
+		limit = openIdx + maxParenScan
+	}
 	depth := 0
 	var quote byte
-	for i := openIdx; i < len(text); i++ {
+	for i := openIdx; i < limit; i++ {
 		ch := text[i]
 		if quote != 0 {
-			if ch == '\\' && i+1 < len(text) {
+			if ch == '\\' && i+1 < limit {
 				i++
 				continue
 			}

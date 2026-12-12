@@ -320,7 +320,7 @@ func TestPyReviewFindings(t *testing.T) {
 				name: "1_fastapi_multiline_decorator",
 				files: map[string]string{
 					"requirements.txt": "fastapi==0.115.0\n",
-					"app/orders.py": "from fastapi import APIRouter\nrouter = APIRouter(prefix='/v1')\n@router.post(\n    '/orders',\n    response_model=dict,\n)\ndef create_order():\n    return {}\n",
+					"app/orders.py":    "from fastapi import APIRouter\nrouter = APIRouter(prefix='/v1')\n@router.post(\n    '/orders',\n    response_model=dict,\n)\ndef create_order():\n    return {}\n",
 				},
 				query: "orders",
 				want:  []string{"api POST v1/orders -> app/orders.py:3 create_order"},
@@ -329,12 +329,12 @@ func TestPyReviewFindings(t *testing.T) {
 				name: "2_django_include_router_urls",
 				files: map[string]string{
 					"manage.py": "",
-					"urls.py": "from django.urls import include, path\nfrom rest_framework.routers import DefaultRouter\nrouter = DefaultRouter()\nrouter.register('orders', OrderViewSet)\nurlpatterns = [\n    path('api/', include(router.urls)),\n    path('v2/', include((router.urls, 'v2'))),\n    path('other/', include(dynamic_urls)),\n]\n",
+					"urls.py":   "from django.urls import include, path\nfrom rest_framework.routers import DefaultRouter\nrouter = DefaultRouter()\nrouter.register('orders', OrderViewSet)\nurlpatterns = [\n    path('x/api/', include(router.urls)),\n    path('v2/', include((router.urls, 'v2'))),\n    path('other/', include(dynamic_urls)),\n]\n",
 				},
 				query: "orders",
 				want: []string{
-					"api GET api/orders -> urls.py:4 OrderViewSet",
-					"api GET api/orders/{} -> urls.py:4 OrderViewSet",
+					"api GET x/api/orders -> urls.py:4 OrderViewSet",
+					"api GET x/api/orders/{} -> urls.py:4 OrderViewSet",
 					"api GET v2/orders -> urls.py:4 OrderViewSet",
 				},
 				forbid: []string{"include(router.urls)", "include(dynamic_urls)", "api GET orders ->"},
@@ -343,7 +343,7 @@ func TestPyReviewFindings(t *testing.T) {
 				name: "3_django_non_router_register_ignored",
 				files: map[string]string{
 					"manage.py": "",
-					"urls.py": "from django.urls import path\nregistry.register('ghost', fn)\nurlpatterns = [path('real/', fn)]\n",
+					"urls.py":   "from django.urls import path\nregistry.register('ghost', fn)\nurlpatterns = [path('real/', fn)]\n",
 				},
 				query:  "ghost",
 				forbid: []string{"api GET ghost", "api POST ghost"},
@@ -352,8 +352,8 @@ func TestPyReviewFindings(t *testing.T) {
 				name: "7_django_require_method_decorators",
 				files: map[string]string{
 					"manage.py": "",
-					"views.py": "from django.views.decorators.http import require_POST, require_GET, require_http_methods\n@require_POST\ndef create_item(req): pass\n@require_GET\ndef get_item(req): pass\n@require_http_methods(['GET', 'POST'])\ndef both_item(req): pass\n",
-					"urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [\n    path('create/', views.create_item),\n    path('get/', views.get_item),\n    path('both/', views.both_item),\n]\n",
+					"views.py":  "from django.views.decorators.http import require_POST, require_GET, require_http_methods\n@require_POST\ndef create_item(req): pass\n@require_GET\ndef get_item(req): pass\n@require_http_methods(['GET', 'POST'])\ndef both_item(req): pass\n",
+					"urls.py":   "from django.urls import path\nfrom . import views\nurlpatterns = [\n    path('create/', views.create_item),\n    path('get/', views.get_item),\n    path('both/', views.both_item),\n]\n",
 				},
 				query: "item",
 				want: []string{
@@ -368,8 +368,8 @@ func TestPyReviewFindings(t *testing.T) {
 				name: "8_fastapi_include_router_per_variable",
 				files: map[string]string{
 					"requirements.txt": "fastapi==0.115.0\n",
-					"app/routes.py": "from fastapi import APIRouter\nr1 = APIRouter(prefix='/a')\nr2 = APIRouter(prefix='/b')\n@r1.get('/one')\ndef one(): pass\n@r2.get('/two')\ndef two(): pass\n",
-					"app/main.py": "from fastapi import FastAPI\nfrom app.routes import r1\napp = FastAPI()\napp.include_router(r1, prefix='/v1')\n",
+					"app/routes.py":    "from fastapi import APIRouter\nr1 = APIRouter(prefix='/a')\nr2 = APIRouter(prefix='/b')\n@r1.get('/one')\ndef one(): pass\n@r2.get('/two')\ndef two(): pass\n",
+					"app/main.py":      "from fastapi import FastAPI\nfrom app.routes import r1\napp = FastAPI()\napp.include_router(r1, prefix='/v1')\n",
 				},
 				query:  "o",
 				want:   []string{"api GET v1/a/one -> app/routes.py:4 one", "api GET b/two -> app/routes.py:6 two"},
@@ -379,8 +379,8 @@ func TestPyReviewFindings(t *testing.T) {
 				name: "9_django_drf_generic_views",
 				files: map[string]string{
 					"manage.py": "",
-					"views.py": "class OrderList(ListCreateAPIView):\n    pass\nclass OrderDetail(RetrieveUpdateDestroyAPIView):\n    pass\n",
-					"urls.py": "from django.urls import path\nfrom .views import OrderList, OrderDetail\nurlpatterns = [\n    path('orders/', OrderList.as_view()),\n    path('orders/<int:pk>/', OrderDetail.as_view()),\n]\n",
+					"views.py":  "class OrderList(ListCreateAPIView):\n    pass\nclass OrderDetail(RetrieveUpdateDestroyAPIView):\n    pass\n",
+					"urls.py":   "from django.urls import path\nfrom .views import OrderList, OrderDetail\nurlpatterns = [\n    path('orders/', OrderList.as_view()),\n    path('orders/<int:pk>/', OrderDetail.as_view()),\n]\n",
 				},
 				query: "orders",
 				want: []string{
@@ -396,10 +396,10 @@ func TestPyReviewFindings(t *testing.T) {
 			{
 				name: "10_py_tables_comments_and_models_pkg",
 				files: map[string]string{
-					"manage.py": "",
+					"manage.py":              "",
 					"orders/models/order.py": "from django.db import models\nclass Order(models.Model):\n    pass\nclass Ghost(models.Model):\n    pass\n",
-					"orders/views.py": "from orders.models.order import Order, Ghost\n# Ghost.objects.all()\n\"\"\"Ghost.objects.filter()\"\"\"\ndef list_orders(req):\n    return Order.objects.all()\n",
-					"orders/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('orders/', views.list_orders)]\n",
+					"orders/views.py":        "from orders.models.order import Order, Ghost\n# Ghost.objects.all()\n\"\"\"Ghost.objects.filter()\"\"\"\ndef list_orders(req):\n    return Order.objects.all()\n",
+					"orders/urls.py":         "from django.urls import path\nfrom . import views\nurlpatterns = [path('orders/', views.list_orders)]\n",
 				},
 				query:  "orders",
 				want:   []string{"  tables: orders_order"},
@@ -529,7 +529,7 @@ func TestPyReviewFindings(t *testing.T) {
 
 	t.Run("11_drf_read_only_and_default", func(t *testing.T) {
 		root := genTree(t, map[string]string{
-			"manage.py": "",
+			"manage.py":      "",
 			"serializers.py": "from rest_framework import serializers\nclass S(serializers.Serializer):\n    id = serializers.IntegerField(read_only=True)\n    status = serializers.CharField(default='open')\n    total = serializers.IntegerField()\n",
 			"views.py":       "from serializers import S\nclass V:\n    serializer_class = S\n    def post(self, req): pass\n",
 			"urls.py":        "from django.urls import path\nfrom views import V\nurlpatterns = [path('s/', V.as_view())]\n",

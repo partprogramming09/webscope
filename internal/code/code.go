@@ -210,12 +210,17 @@ func (c *Tool) consumers(args map[string]any) (string, error) {
 	all := fsx.Lines{}
 	var b strings.Builder
 	if only == "" {
-		used, models := tableFiles(table, files, all)
+		back := c.stack().Back
+		var used, models []string
+		if isPyBack(back) {
+			used, models = pyTableFiles(table, files, all)
+		} else {
+			used, models = tableFiles(table, files, all)
+		}
 		if len(used) == 0 {
 			return "", fmt.Errorf("no backend file uses the table %s", table)
 		}
 		files = used
-		back := c.stack().Back
 		m := strings.Join(models, ", ")
 		if isNodeBack(back) || isPyBack(back) {
 			if m == "" {

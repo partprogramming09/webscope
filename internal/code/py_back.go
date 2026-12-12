@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/partprogramming09/webscope/internal/fsx"
 )
@@ -18,7 +19,7 @@ const (
 
 type djangoBack struct{}
 type fastapiBack struct{}
-type pyMount struct{ prefix, target string }
+type pyMount struct{ prefix, target, routerVar string }
 
 func (djangoBack) Name() string    { return "django" }
 func (djangoBack) Exact() bool     { return true }
@@ -30,6 +31,9 @@ func isPyBack(b Backend) bool      { return b.Name() == "django" || b.Name() == 
 
 func isPySource(f string) bool {
 	b := strings.ToLower(filepath.Base(f))
+	if b == "conftest.py" || (strings.HasPrefix(b, "settings") && strings.HasSuffix(b, ".py")) {
+		return false
+	}
 	if strings.HasPrefix(b, "test_") || strings.HasSuffix(b, "_test.py") {
 		return false
 	}
@@ -42,24 +46,29 @@ func isPySource(f string) bool {
 }
 
 var (
-	pyFromImportRe   = regexp.MustCompile(`(?m)^\s*from\s+(\.+[\w.]*|[A-Za-z_][\w.]*)\s+import\s+([^\n#]+)`)
-	pyImportRe       = regexp.MustCompile(`(?m)^\s*import\s+([A-Za-z_][\w.]*)(?:\s+as\s+([A-Za-z_]\w*))?`)
-	pyStrLitRe       = regexp.MustCompile(`^[rRuUbBfF]*['"]([^'"]*)['"]$`)
-	pyKwPrefixRe     = regexp.MustCompile(`\bprefix\s*=\s*[rRuUbBfF]*['"]([^'"]*)['"]`)
-	djangoPathCallRe = regexp.MustCompile(`\b(?:re_path|path)\s*\(`)
-	djangoIncludeRe  = regexp.MustCompile(`\binclude\s*\(\s*[rRuUbBfF]*['"]([^'"]+)['"]`)
-	djangoRegRe      = regexp.MustCompile(`\b[A-Za-z_]\w*\.register\s*\(`)
-	djangoAngleRe    = regexp.MustCompile(`<[^>]+>`)
-	djangoRegexGrpRe = regexp.MustCompile(`\([^)]*\)`)
-	djangoAPIViewRe  = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]*)\]`)
-	djangoHTTPDefRe  = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(get|post|put|patch|delete)\s*\(`)
-	fastapiRouterRe  = regexp.MustCompile(`(?m)^\s*([A-Za-z_]\w*)\s*=\s*APIRouter\s*\(`)
-	fastapiIncRe     = regexp.MustCompile(`\b[A-Za-z_]\w*\.include_router\s*\(`)
-	fastapiDecRe     = regexp.MustCompile(`^\s*@([A-Za-z_]\w*)\.(get|post|put|patch|delete)\s*\(`)
-	pyDefNameRe      = regexp.MustCompile(`^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(`)
-	pyClassRe        = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:`)
-	pyDbTableRe      = regexp.MustCompile(`\bdb_table\s*=\s*['"]([^'"]+)['"]`)
-	pyTableNameRe    = regexp.MustCompile(`\b__tablename__\s*=\s*['"]([^'"]+)['"]`)
+	pyFromImportRe        = regexp.MustCompile(`(?m)^\s*from\s+(\.+[\w.]*|[A-Za-z_][\w.]*)\s+import\s+([^\n#]+)`)
+	pyImportRe            = regexp.MustCompile(`(?m)^\s*import\s+([A-Za-z_][\w.]*)(?:\s+as\s+([A-Za-z_]\w*))?`)
+	pyStrLitRe            = regexp.MustCompile(`^[rRuUbBfF]*['"]([^'"]*)['"]$`)
+	pyKwPrefixRe          = regexp.MustCompile(`\bprefix\s*=\s*[rRuUbBfF]*['"]([^'"]*)['"]`)
+	djangoPathCallRe      = regexp.MustCompile(`\b(?:re_path|path)\s*\(`)
+	djangoAnyIncludeRe    = regexp.MustCompile(`\binclude\s*\(`)
+	djangoIncludeRe       = regexp.MustCompile(`\binclude\s*\(\s*[rRuUbBfF]*['"]([^'"]+)['"]`)
+	djangoIncludeRouterRe = regexp.MustCompile(`\binclude\s*\(\s*\(?\s*([A-Za-z_]\w*)\.urls\b`)
+	djangoRouterAssignRe  = regexp.MustCompile(`(?m)^\s*([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*Router\s*\(`)
+	djangoRegRe           = regexp.MustCompile(`\b([A-Za-z_]\w*)\.register\s*\(`)
+	djangoAngleRe         = regexp.MustCompile(`<[^>]+>`)
+	djangoRegexGrpRe      = regexp.MustCompile(`\([^)]*\)`)
+	djangoAPIViewRe       = regexp.MustCompile(`@api_view\s*\(\s*\[([^\]]*)\]`)
+	djangoReqHTTPRe       = regexp.MustCompile(`@require_http_methods\s*\(\s*[\[\(]([^\]\)]*)[\]\)]`)
+	djangoReqMethodRe     = regexp.MustCompile(`@require_(GET|POST)\b`)
+	djangoHTTPDefRe       = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(get|post|put|patch|delete)\s*\(`)
+	fastapiRouterRe       = regexp.MustCompile(`(?m)^\s*([A-Za-z_]\w*)\s*=\s*APIRouter\s*\(`)
+	fastapiIncRe          = regexp.MustCompile(`\b[A-Za-z_]\w*\.include_router\s*\(`)
+	fastapiDecRe          = regexp.MustCompile(`(?m)^[ \t]*@([A-Za-z_]\w*)\.(get|post|put|patch|delete)\s*\(`)
+	pyDefNameRe           = regexp.MustCompile(`^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(`)
+	pyClassRe             = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:`)
+	pyDbTableRe           = regexp.MustCompile(`\bdb_table\s*=\s*['"]([^'"]+)['"]`)
+	pyTableNameRe         = regexp.MustCompile(`\b__tablename__\s*=\s*['"]([^'"]+)['"]`)
 )
 
 // resolvePyModule resolves a Python module path (relative or rooted at realRoot) strictly inside realRoot.
@@ -177,35 +186,170 @@ func pyResolveSymbolText(realRoot, file, text, sym string) (string, string) {
 	return file, text
 }
 
+type pyFileIndex struct {
+	lines   []string
+	classes map[string]int
+	defs    map[string]int
+}
+
+type pyCache struct {
+	realRoot string
+	files    map[string]string
+	missing  map[string]bool
+	imports  map[string]map[string]string
+	index    map[string]*pyFileIndex
+	methods  map[string][]string
+}
+
+func newPyCache(realRoot string) *pyCache {
+	return &pyCache{
+		realRoot: realRoot,
+		files:    map[string]string{},
+		missing:  map[string]bool{},
+		imports:  map[string]map[string]string{},
+		index:    map[string]*pyFileIndex{},
+		methods:  map[string][]string{},
+	}
+}
+
+func (c *pyCache) getIndex(file, text string) *pyFileIndex {
+	if idx, ok := c.index[file]; ok {
+		return idx
+	}
+	lines := strings.Split(text, "\n")
+	idx := &pyFileIndex{lines: lines, classes: map[string]int{}, defs: map[string]int{}}
+	for i, line := range lines {
+		if m := pyClassRe.FindStringSubmatch(line); m != nil {
+			if _, exists := idx.classes[m[2]]; !exists {
+				idx.classes[m[2]] = i
+			}
+		} else if m := pyDefNameRe.FindStringSubmatch(line); m != nil {
+			if _, exists := idx.defs[m[1]]; !exists {
+				idx.defs[m[1]] = i
+			}
+		}
+	}
+	c.index[file] = idx
+	return idx
+}
+
+func (c *pyCache) read(file string) (string, bool) {
+	if s, ok := c.files[file]; ok {
+		return s, true
+	}
+	if c.missing[file] {
+		return "", false
+	}
+	s, ok := readNodeFile(file)
+	if !ok {
+		c.missing[file] = true
+		return "", false
+	}
+	c.files[file] = s
+	return s, true
+}
+
+func (c *pyCache) getImports(file, text string) map[string]string {
+	if m, ok := c.imports[file]; ok {
+		return m
+	}
+	m := pyImports(c.realRoot, file, text)
+	c.imports[file] = m
+	return m
+}
+
+func (c *pyCache) resolveSymbol(file, text, sym string) (string, string) {
+	head, _, hasDot := strings.Cut(sym, ".")
+	if !hasDot {
+		idx := c.getIndex(file, text)
+		if _, ok := idx.classes[sym]; ok {
+			return file, text
+		}
+		if _, ok := idx.defs[sym]; ok {
+			return file, text
+		}
+	}
+	if target := c.getImports(file, text)[head]; target != "" {
+		if src, ok := c.read(target); ok {
+			return target, src
+		}
+	}
+	return file, text
+}
+
+func pyImportOrigs(text string) map[string]string {
+	out := map[string]string{}
+	for _, m := range pyFromImportRe.FindAllStringSubmatch(text, -1) {
+		for _, part := range strings.Split(strings.Trim(strings.TrimSpace(m[2]), "()"), ",") {
+			p := strings.TrimSpace(part)
+			if p == "" || p == "*" {
+				continue
+			}
+			orig, alias := p, p
+			if a, b, ok := strings.Cut(p, " as "); ok {
+				orig, alias = strings.TrimSpace(a), strings.TrimSpace(b)
+			}
+			out[alias] = orig
+		}
+	}
+	return out
+}
+
 func pyShortName(sym string) string {
-	if _, tail, ok := strings.Cut(sym, "."); ok {
-		return tail
+	if i := strings.LastIndex(sym, "."); i >= 0 {
+		return sym[i+1:]
 	}
 	return sym
 }
 
-func djangoViewMethods(realRoot, file, text, sym string, isClass bool) []string {
-	_, src := pyResolveSymbolText(realRoot, file, text, sym)
+var drfGenericMethods = []struct {
+	base    string
+	methods []string
+}{
+	{"RetrieveUpdateDestroyAPIView", []string{"GET", "PUT", "PATCH", "DELETE"}},
+	{"RetrieveUpdateAPIView", []string{"GET", "PUT", "PATCH"}},
+	{"RetrieveDestroyAPIView", []string{"GET", "DELETE"}},
+	{"ListCreateAPIView", []string{"GET", "POST"}},
+	{"ListAPIView", []string{"GET"}},
+	{"RetrieveAPIView", []string{"GET"}},
+	{"CreateAPIView", []string{"POST"}},
+	{"UpdateAPIView", []string{"PUT", "PATCH"}},
+	{"DestroyAPIView", []string{"DELETE"}},
+}
+
+func (c *pyCache) djangoViewMethods(file, text, sym string, isClass bool) []string {
+	key := fmt.Sprintf("%s\x00%s\x00%v", file, sym, isClass)
+	if m, ok := c.methods[key]; ok {
+		return m
+	}
+	targetFile, src := c.resolveSymbol(file, text, sym)
 	name := pyShortName(sym)
+	idx := c.getIndex(targetFile, src)
+	var out []string
 	if isClass {
-		_, body, ok := pyClassBody(src, name)
-		if !ok {
-			return nil
-		}
-		var out []string
-		for _, line := range body {
-			if m := djangoHTTPDefRe.FindStringSubmatch(line); m != nil {
-				out = append(out, strings.ToUpper(m[1]))
+		if _, exists := idx.classes[name]; exists {
+			bases, body, ok := pyClassBody(src, name)
+			if ok {
+				for _, line := range body {
+					if m := djangoHTTPDefRe.FindStringSubmatch(line); m != nil {
+						out = append(out, strings.ToUpper(m[1]))
+					}
+				}
+				if len(out) == 0 {
+					for _, g := range drfGenericMethods {
+						if strings.Contains(bases, g.base) {
+							out = g.methods
+							break
+						}
+					}
+				}
 			}
 		}
+		c.methods[key] = out
 		return out
 	}
-	lines := strings.Split(src, "\n")
-	defRe := regexp.MustCompile(`^\s*(?:async\s+)?def\s+` + regexp.QuoteMeta(name) + `\s*\(`)
-	for i, line := range lines {
-		if !defRe.MatchString(line) {
-			continue
-		}
+	if i, exists := idx.defs[name]; exists {
+		lines := idx.lines
 		for j := i - 1; j >= 0 && j >= i-5; j-- {
 			t := strings.TrimSpace(lines[j])
 			if t == "" || strings.HasPrefix(t, "#") {
@@ -215,22 +359,33 @@ func djangoViewMethods(realRoot, file, text, sym string, isClass bool) []string 
 				break
 			}
 			if m := djangoAPIViewRe.FindStringSubmatch(t); m != nil {
-				var out []string
 				for _, p := range strings.Split(m[1], ",") {
 					if v, ok := pyUnquote(p); ok && v != "" {
 						out = append(out, strings.ToUpper(v))
 					}
 				}
-				return out
+				break
+			}
+			if m := djangoReqHTTPRe.FindStringSubmatch(t); m != nil {
+				for _, p := range strings.Split(m[1], ",") {
+					if v, ok := pyUnquote(p); ok && v != "" {
+						out = append(out, strings.ToUpper(v))
+					}
+				}
+				break
+			}
+			if m := djangoReqMethodRe.FindStringSubmatch(t); m != nil {
+				out = []string{m[1]}
+				break
 			}
 		}
-		break
 	}
-	return nil
+	c.methods[key] = out
+	return out
 }
 
 // pyWalk traverses mounted router/urlconf files with cycle guard and route/visit caps.
-func pyWalk(files []string, texts map[string]string, mounts map[string][]pyMount, mounted map[string]bool, extract func(f, text, prefix string, add func(backRoute) bool)) ([]backRoute, bool) {
+func pyWalk(files []string, texts map[string]string, mounts map[string][]pyMount, mounted map[string]bool, extract func(f, text, prefix, routerVar string, add func(backRoute) bool)) ([]backRoute, bool) {
 	var routes []backRoute
 	visited, visits, capped := map[string]bool{}, 0, false
 	add := func(r backRoute) bool {
@@ -241,8 +396,8 @@ func pyWalk(files []string, texts map[string]string, mounts map[string][]pyMount
 		routes = append(routes, r)
 		return true
 	}
-	var walk func(f, prefix string, seen map[string]bool)
-	walk = func(f, prefix string, seen map[string]bool) {
+	var walk func(f, prefix, routerVar string, seen map[string]bool)
+	walk = func(f, prefix, routerVar string, seen map[string]bool) {
 		text, ok := texts[f]
 		if capped || !ok || seen[f] {
 			return
@@ -253,21 +408,21 @@ func pyWalk(files []string, texts map[string]string, mounts map[string][]pyMount
 		}
 		visited[f], seen[f] = true, true
 		defer delete(seen, f)
-		extract(f, text, prefix, add)
+		extract(f, text, prefix, routerVar, add)
 		for _, mt := range mounts[f] {
 			if !capped {
-				walk(mt.target, joinPrefix(prefix, mt.prefix), seen)
+				walk(mt.target, joinPrefix(prefix, mt.prefix), mt.routerVar, seen)
 			}
 		}
 	}
 	for _, f := range files {
 		if _, ok := texts[f]; ok && !mounted[f] && !capped {
-			walk(f, "", map[string]bool{})
+			walk(f, "", "", map[string]bool{})
 		}
 	}
 	for _, f := range files {
 		if _, ok := texts[f]; ok && !visited[f] && !capped {
-			walk(f, "", map[string]bool{})
+			walk(f, "", "", map[string]bool{})
 		}
 	}
 	return routes, capped
@@ -281,12 +436,14 @@ func (djangoBack) Routes(files []string, _ fsx.Lines) []backRoute {
 func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 	files = slices.Clone(files)
 	slices.Sort(files)
+	cache := newPyCache(realRoot)
 	texts, mounts, mounted := map[string]string{}, map[string][]pyMount{}, map[string]bool{}
+	routerMounts := map[string]map[string][]string{}
 	for _, f := range files {
 		if !isPySource(f) {
 			continue
 		}
-		if src, ok := readNodeFile(f); ok {
+		if src, ok := cache.read(f); ok {
 			texts[f] = src
 			for _, loc := range djangoPathCallRe.FindAllStringIndex(src, -1) {
 				if args, _, ok := parenBlock(src, loc[1]-1); ok {
@@ -294,9 +451,14 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 						if p, ok := pyUnquote(parts[0]); ok {
 							if im := djangoIncludeRe.FindStringSubmatch(parts[1]); im != nil {
 								if target := resolvePyModule(realRoot, f, im[1]); target != "" {
-									mounts[f] = append(mounts[f], pyMount{cleanDjangoPath(p), target})
+									mounts[f] = append(mounts[f], pyMount{cleanDjangoPath(p), target, ""})
 									mounted[target] = true
 								}
+							} else if rm := djangoIncludeRouterRe.FindStringSubmatch(parts[1]); rm != nil {
+								if routerMounts[f] == nil {
+									routerMounts[f] = map[string][]string{}
+								}
+								routerMounts[f][rm[1]] = append(routerMounts[f][rm[1]], cleanDjangoPath(p))
 							}
 						}
 					}
@@ -304,14 +466,14 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			}
 		}
 	}
-	return pyWalk(files, texts, mounts, mounted, func(f, text, prefix string, add func(backRoute) bool) {
+	return pyWalk(files, texts, mounts, mounted, func(f, text, prefix, _ string, add func(backRoute) bool) {
 		for _, loc := range djangoPathCallRe.FindAllStringIndex(text, -1) {
 			args, _, ok := parenBlock(text, loc[1]-1)
 			if !ok {
 				continue
 			}
 			parts := splitTopLevel(args)
-			if len(parts) < 2 || djangoIncludeRe.MatchString(parts[1]) {
+			if len(parts) < 2 || djangoAnyIncludeRe.MatchString(parts[1]) {
 				continue
 			}
 			rawPath, ok := pyUnquote(parts[0])
@@ -321,7 +483,7 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			uri, ln, h := genericURI(prefix, cleanDjangoPath(rawPath)), lineAt(text, loc[0]), strings.TrimSpace(parts[1])
 			if idx := strings.Index(h, ".as_view("); idx > 0 {
 				cls := strings.TrimSpace(h[:idx])
-				methods := djangoViewMethods(realRoot, f, text, cls, true)
+				methods := cache.djangoViewMethods(f, text, cls, true)
 				if len(methods) == 0 {
 					if !add(backRoute{"ANY", uri, fmt.Sprintf("%s:%d %s", f, ln, cls)}) {
 						return
@@ -334,7 +496,7 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				}
 				continue
 			}
-			methods := djangoViewMethods(realRoot, f, text, h, false)
+			methods := cache.djangoViewMethods(f, text, h, false)
 			if len(methods) == 0 {
 				methods = []string{"ANY"}
 			}
@@ -344,7 +506,15 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				}
 			}
 		}
-		for _, loc := range djangoRegRe.FindAllStringIndex(text, -1) {
+		routers := map[string]bool{}
+		for _, m := range djangoRouterAssignRe.FindAllStringSubmatch(text, -1) {
+			routers[m[1]] = true
+		}
+		for _, loc := range djangoRegRe.FindAllStringSubmatchIndex(text, -1) {
+			recv := text[loc[2]:loc[3]]
+			if !routers[recv] {
+				continue
+			}
 			args, _, ok := parenBlock(text, loc[1]-1)
 			if !ok {
 				continue
@@ -358,17 +528,26 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				continue
 			}
 			vs, ln := strings.TrimSpace(parts[1]), lineAt(text, loc[0])
-			_, src := pyResolveSymbolText(realRoot, f, text, vs)
+			_, src := cache.resolveSymbol(f, text, vs)
 			bases, _, _ := pyClassBody(src, pyShortName(vs))
-			colURI := genericURI(prefix, cleanDjangoPath(regPath))
-			itemURI := genericURI(colURI, "{}")
-			specs := []struct{ m, u string }{{"GET", colURI}, {"POST", colURI}, {"GET", itemURI}, {"PUT", itemURI}, {"PATCH", itemURI}, {"DELETE", itemURI}}
-			if strings.Contains(bases, "ReadOnlyModelViewSet") {
-				specs = []struct{ m, u string }{{"GET", colURI}, {"GET", itemURI}}
+			prefixes := []string{prefix}
+			if rps := routerMounts[f][recv]; len(rps) > 0 {
+				prefixes = make([]string, 0, len(rps))
+				for _, rp := range rps {
+					prefixes = append(prefixes, joinPrefix(prefix, rp))
+				}
 			}
-			for _, sp := range specs {
-				if !add(backRoute{sp.m, sp.u, fmt.Sprintf("%s:%d %s", f, ln, vs)}) {
-					return
+			for _, pfx := range prefixes {
+				colURI := genericURI(pfx, cleanDjangoPath(regPath))
+				itemURI := genericURI(colURI, "{}")
+				specs := []struct{ m, u string }{{"GET", colURI}, {"POST", colURI}, {"GET", itemURI}, {"PUT", itemURI}, {"PATCH", itemURI}, {"DELETE", itemURI}}
+				if strings.Contains(bases, "ReadOnlyModelViewSet") {
+					specs = []struct{ m, u string }{{"GET", colURI}, {"GET", itemURI}}
+				}
+				for _, sp := range specs {
+					if !add(backRoute{sp.m, sp.u, fmt.Sprintf("%s:%d %s", f, ln, vs)}) {
+						return
+					}
 				}
 			}
 		}
@@ -383,13 +562,14 @@ func (fastapiBack) Routes(files []string, _ fsx.Lines) []backRoute {
 func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 	files = slices.Clone(files)
 	slices.Sort(files)
+	cache := newPyCache(realRoot)
 	texts, routerPrefix := map[string]string{}, map[string]map[string]string{}
-	mounts, mounted := map[string][]pyMount{}, map[string]bool{}
+	mounts, mounted, mountedRouters := map[string][]pyMount{}, map[string]bool{}, map[string]bool{}
 	for _, f := range files {
 		if !isPySource(f) {
 			continue
 		}
-		src, ok := readNodeFile(f)
+		src, ok := cache.read(f)
 		if !ok {
 			continue
 		}
@@ -401,7 +581,8 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				}
 			}
 		}
-		imp := pyImports(realRoot, f, src)
+		imp := cache.getImports(f, src)
+		origs := pyImportOrigs(src)
 		for _, loc := range fastapiIncRe.FindAllStringIndex(src, -1) {
 			args, _, ok := parenBlock(src, loc[1]-1)
 			parts := splitTopLevel(args)
@@ -409,10 +590,18 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 				continue
 			}
 			ref := strings.TrimSpace(parts[0])
-			head, _, _ := strings.Cut(ref, ".")
+			head, tail, hasDot := strings.Cut(ref, ".")
 			target := imp[ref]
-			if target == "" {
+			rVar := ""
+			if target != "" {
+				if o := origs[ref]; o != "" {
+					rVar = o
+				}
+			} else {
 				target = imp[head]
+				if hasDot {
+					rVar = tail
+				}
 			}
 			if target == "" {
 				continue
@@ -421,18 +610,25 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			if pm := pyKwPrefixRe.FindStringSubmatch(args); pm != nil {
 				pref = pm[1]
 			}
-			mounts[f] = append(mounts[f], pyMount{pref, target})
-			mounted[target] = true
+			mounts[f] = append(mounts[f], pyMount{pref, target, rVar})
+			if rVar != "" {
+				mountedRouters[target+"\x00"+rVar] = true
+			} else {
+				mounted[target] = true
+			}
 		}
 	}
-	return pyWalk(files, texts, mounts, mounted, func(f, text, prefix string, add func(backRoute) bool) {
-		lines := strings.Split(text, "\n")
-		for i, line := range lines {
-			dm := fastapiDecRe.FindStringSubmatchIndex(line)
-			if dm == nil {
+	return pyWalk(files, texts, mounts, mounted, func(f, text, prefix, routerVar string, add func(backRoute) bool) {
+		for _, dm := range fastapiDecRe.FindAllStringSubmatchIndex(text, -1) {
+			rName := text[dm[2]:dm[3]]
+			if routerVar != "" {
+				if rName != routerVar {
+					continue
+				}
+			} else if mountedRouters[f+"\x00"+rName] {
 				continue
 			}
-			args, _, ok := parenBlock(line, dm[1]-1)
+			args, closeIdx, ok := parenBlock(text, dm[1]-1)
 			if !ok {
 				continue
 			}
@@ -440,27 +636,119 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			if parts := splitTopLevel(args); len(parts) > 0 {
 				rawPath, _ = pyUnquote(parts[0])
 			}
-			for j := i + 1; j < len(lines) && j <= i+6; j++ {
-				if t := strings.TrimSpace(lines[j]); t == "" || strings.HasPrefix(t, "@") || strings.HasPrefix(t, "#") {
+			after := strings.SplitN(text[closeIdx:], "\n", 9)
+			for _, lnText := range after[1:] {
+				t := strings.TrimSpace(lnText)
+				if t == "" || strings.HasPrefix(t, "@") || strings.HasPrefix(t, "#") {
 					continue
 				}
-				if nm := pyDefNameRe.FindStringSubmatch(lines[j]); nm != nil {
+				if nm := pyDefNameRe.FindStringSubmatch(lnText); nm != nil {
 					handler = nm[1]
 				}
 				break
 			}
-			if !add(backRoute{strings.ToUpper(line[dm[4]:dm[5]]), genericURI(joinPrefix(prefix, routerPrefix[f][line[dm[2]:dm[3]]]), rawPath), fmt.Sprintf("%s:%d %s", f, i+1, handler)}) {
+			ln := lineAt(text, dm[0])
+			if !add(backRoute{strings.ToUpper(text[dm[4]:dm[5]]), genericURI(joinPrefix(prefix, routerPrefix[f][rName]), rawPath), fmt.Sprintf("%s:%d %s", f, ln, handler)}) {
 				return
 			}
 		}
 	})
 }
 
+func pyStripCommentsAndDocstrings(src string) string {
+	var out strings.Builder
+	for _, line := range strings.Split(src, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "#") {
+			continue
+		}
+		if (strings.HasPrefix(t, `"""`) && strings.HasSuffix(t, `"""`) && len(t) >= 6) ||
+			(strings.HasPrefix(t, `'''`) && strings.HasSuffix(t, `'''`) && len(t) >= 6) {
+			continue
+		}
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+func pyDjangoAppName(file string) string {
+	dir := filepath.Dir(file)
+	app := strings.ToLower(filepath.Base(dir))
+	if app == "models" {
+		app = strings.ToLower(filepath.Base(filepath.Dir(dir)))
+	}
+	return app
+}
+
+func pyTableFiles(table string, files []string, all fsx.Lines) ([]string, []string) {
+	var models []string
+	for _, f := range files {
+		src, ok := readNodeFile(f)
+		if !ok {
+			continue
+		}
+		for _, line := range strings.Split(src, "\n") {
+			cm := pyClassRe.FindStringSubmatch(line)
+			if cm == nil {
+				continue
+			}
+			cls, bases := cm[2], cm[3]
+			_, body, _ := pyClassBody(src, cls)
+			bodyStr := strings.Join(body, "\n")
+			if strings.Contains(bases, "models.Model") {
+				tbl := pyDjangoAppName(f) + "_" + strings.ToLower(cls)
+				if dm := pyDbTableRe.FindStringSubmatch(bodyStr); dm != nil {
+					tbl = dm[1]
+				}
+				if tbl == table {
+					models = append(models, cls)
+				}
+			} else if tm := pyTableNameRe.FindStringSubmatch(bodyStr); tm != nil && tm[1] == table {
+				models = append(models, cls)
+			}
+		}
+	}
+	slices.Sort(models)
+	models = slicesCompact(models)
+	names := []string{regexp.QuoteMeta(table)}
+	for _, m := range models {
+		names = append(names, regexp.QuoteMeta(m))
+	}
+	seen := map[string]bool{}
+	var used []string
+	for _, h := range fsx.Grep(regexp.MustCompile(`\b(`+strings.Join(names, "|")+`)\b`), files, all) {
+		if !seen[h.File] {
+			seen[h.File] = true
+			used = append(used, h.File)
+		}
+	}
+	return used, models
+}
+
+var (
+	pyTablesMu   sync.Mutex
+	pyTablesLast struct {
+		root, file, raw string
+		out             []string
+	}
+)
+
 func pyTables(realRoot, file string) []string {
 	raw, ok := readNodeFile(file)
 	if !ok {
 		return nil
 	}
+	pyTablesMu.Lock()
+	if pyTablesLast.root == realRoot && pyTablesLast.file == file && pyTablesLast.raw == raw {
+		out := slices.Clone(pyTablesLast.out)
+		pyTablesMu.Unlock()
+		return out
+	}
+	pyTablesMu.Unlock()
 	scanFiles, seen := []string{file}, map[string]bool{file: true}
 	addImps := func(f, src string) {
 		for _, target := range pyImports(realRoot, f, src) {
@@ -481,7 +769,7 @@ func pyTables(realRoot, file string) []string {
 	for _, sf := range scanFiles {
 		if s, ok := readNodeFile(sf); ok {
 			srcs[sf] = s
-			allText.WriteString(s + "\n")
+			allText.WriteString(pyStripCommentsAndDocstrings(s))
 		}
 	}
 	combined, tables := allText.String(), map[string]bool{}
@@ -498,7 +786,7 @@ func pyTables(realRoot, file string) []string {
 			_, body, _ := pyClassBody(src, cls)
 			bodyStr := strings.Join(body, "\n")
 			if strings.Contains(bases, "models.Model") {
-				tbl := strings.ToLower(filepath.Base(filepath.Dir(sf))) + "_" + strings.ToLower(cls)
+				tbl := pyDjangoAppName(sf) + "_" + strings.ToLower(cls)
 				if dm := pyDbTableRe.FindStringSubmatch(bodyStr); dm != nil {
 					tbl = dm[1]
 				}
@@ -519,5 +807,8 @@ func pyTables(realRoot, file string) []string {
 		out = append(out, t)
 	}
 	slices.Sort(out)
+	pyTablesMu.Lock()
+	pyTablesLast.root, pyTablesLast.file, pyTablesLast.raw, pyTablesLast.out = realRoot, file, raw, slices.Clone(out)
+	pyTablesMu.Unlock()
 	return out
 }
