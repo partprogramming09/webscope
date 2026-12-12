@@ -165,7 +165,18 @@ func (c *Tool) frontSide(routes []backRoute, route backRoute, rs ruleSet) []stri
 	if err != nil {
 		return []string{"front: " + err.Error()}
 	}
-	mods, names, err := indexModules(base)
+	st := c.stack()
+	callRoot := base
+	var (
+		mods  map[string]*frontModule
+		names []string
+	)
+	if st.Front.Name() == "templates" {
+		callRoot = froot
+		mods, names, err = (templatesStd{}).Modules(froot)
+	} else {
+		mods, names, err = indexModules(base)
+	}
 	if err != nil {
 		return []string{"front: " + err.Error()}
 	}
@@ -180,19 +191,32 @@ func (c *Tool) frontSide(routes []backRoute, route backRoute, rs ruleSet) []stri
 		for _, call := range mods[n].calls {
 			head, where, _ := strings.Cut(call, "  ")
 			cm, url, _ := strings.Cut(head, " ")
-			if r, ok := pickRoute(routes, cm, callKey(url)); !ok || r != route { // the route that would answer this call
+			key := callKey(url)
+			if st.Front.Name() == "templates" {
+				// server-rendered form actions end with '/' in Django without implying a trailing parameter
+				key = normalize(url)
+			}
+			if r, ok := pickRoute(routes, cm, key); !ok || r != route { // the route that would answer this call
 				continue
 			}
 			file, ln := splitWhere(where)
-			path := filepath.Join(base, file)
-			if !strings.HasPrefix(path, base+string(filepath.Separator)) {
+			path := filepath.Join(callRoot, file)
+			if !strings.HasPrefix(path, callRoot+string(filepath.Separator)) {
 				continue
 			}
 			if cm == "GET" || cm == "DELETE" {
 				out = append(out, fmt.Sprintf("front %s:%d %s has no body: nothing compared", relTo(froot, path), ln, cm))
 				continue
 			}
-			fields, unresolved := sentFieldsIn(types, path, ln)
+			var (
+				fields     []sent
+				unresolved []string
+			)
+			if isTemplateFile(path) {
+				fields, unresolved = templateFormFields(path, ln)
+			} else {
+				fields, unresolved = sentFieldsIn(types, path, ln)
+			}
 			for i := range fields {
 				fields[i].name = wireName(fields[i].name, snake)
 			}

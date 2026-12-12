@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.43 — 2026-12-11
+
+**`templates` exact frontend adapter for server-rendered `<form>` templates (Blade, Django, ASP.NET Razor).** `code map`, `flows`, `cases` and `contract` now read HTML forms as frontend calls when `WEBSCOPE_FRONT` points to a Laravel, Django or ASP.NET project.
+
+- **Detection and selection (`stack.go`).** When `Detect(WEBSCOPE_FRONT)` finds `laravel-std`, `laravel-modules`, `django` or `aspnet`, the frontend side resolves to `templates` (`<marker> (server-rendered templates)`); `WEBSCOPE_STACK` accepts `templates` on the frontend side and lists it in invalid-value notes. When `WEBSCOPE_FRONT` is unset, the default frontend adapter is unchanged.
+- **Template form scanner (`templates.go`).** Scans `resources/views/**/*.blade.php`, `**/templates/**/*.html` and `Views/` / `Pages/**/*.cshtml` (skipping files over 1 MiB and capping unclosed forms at 64 KiB), groups screens and `<form>` calls by first subdirectory under the template root (`shared` at root), defaults missing `method` to `GET`, applies `@method(...)` and hidden `_method` overrides, unwraps `{{ url('...') }}`, uses `-` when `action` is missing and caps expressions at 80 bytes.
+- **Contract form fields (`contract.go`, `templates.go`).** `code contract` uses `templatesStd.Modules` when the frontend is `templates` and reads `name=` and Razor `asp-for=` fields from `<input>`, `<select>` and `<textarea>` (excluding `_token`, `_method`, `csrfmiddlewaretoken`, `__RequestVerificationToken` and unnamed submit/button inputs). Output for JS/TS frontends is unchanged.
+- Checked: `TestTemplatesFixtures`, `TestTemplatesFormEdges`, `TestTemplatesStackSelection`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.42 — 2026-12-11
 
 **`angular` exact frontend adapter for `map`, `flows`, `cases` and `contract`.** Angular projects no longer fall back to the generic estimate.
