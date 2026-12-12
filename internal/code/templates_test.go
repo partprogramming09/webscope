@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 func TestTemplatesFixtures(t *testing.T) {
@@ -281,4 +283,88 @@ func TestTemplatesNamedRoutes(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, got)
 		}
 	})
+}
+
+func TestTemplatesParserLimits(t *testing.T) {
+	t.Run("170k unclosed form tags parse in under 200ms", func(t *testing.T) {
+		src := strings.Repeat("<form ", 170000)
+		start := time.Now()
+		got := parseTemplateForms(src)
+		if d := time.Since(start); d > 200*time.Millisecond {
+			t.Fatalf("parseTemplateForms took %v (> 200ms)", d)
+		}
+		if len(got) != 0 {
+			t.Errorf("got %d forms, want 0", len(got))
+		}
+	})
+
+	t.Run("80k forms parse in under 200ms with incremental line numbers", func(t *testing.T) {
+		src := strings.Repeat("<form></form>\n", 80000)
+		start := time.Now()
+		got := parseTemplateForms(src)
+		if d := time.Since(start); d > 200*time.Millisecond {
+			t.Fatalf("parseTemplateForms took %v (> 200ms)", d)
+		}
+		if len(got) != 80000 || got[79999].line != 80000 {
+			t.Errorf("got %d forms (last line %d), want 80000 (last line 80000)", len(got), got[len(got)-1].line)
+		}
+	})
+
+	cases := []struct {
+		name       string
+		src        string
+		wantMethod string
+		wantAction string
+		checkUTF8  bool
+	}{
+		{
+			name:       "commented @method in HTML comment is ignored",
+			src:        `<form method="post" action="/o"><!-- @method('DELETE') --></form>`,
+			wantMethod: "POST",
+			wantAction: "/o",
+		},
+		{
+			name:       "commented @method in Blade comment is ignored",
+			src:        `<form method="post" action="/o">{{-- @method('DELETE') --}}</form>`,
+			wantMethod: "POST",
+			wantAction: "/o",
+		},
+		{
+			name:       "non-letter method becomes ?",
+			src:        `<form method="{{ $m }}" action="/o"></form>`,
+			wantMethod: "?",
+			wantAction: "/o",
+		},
+		{
+			name:       "action whitespace runs collapse to one space",
+			src:        "<form method=\"post\" action=\"{{ route('a')   \n\t  }}\"></form>",
+			wantMethod: "POST",
+			wantAction: "{{ route('a') }}",
+		},
+		{
+			name:       "utf8 action truncates on rune boundary",
+			src:        `<form method="post" action="/` + strings.Repeat("é", 60) + `"></form>`,
+			wantMethod: "POST",
+			checkUTF8:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			forms := parseTemplateForms(tc.src)
+			if len(forms) != 1 {
+				t.Fatalf("got %d forms, want 1", len(forms))
+			}
+			if forms[0].method != tc.wantMethod {
+				t.Errorf("method = %q, want %q", forms[0].method, tc.wantMethod)
+			}
+			if tc.checkUTF8 {
+				if len(forms[0].action) > maxActionBytes || !utf8.ValidString(forms[0].action) {
+					t.Errorf("invalid truncated UTF-8 action: len=%d valid=%v", len(forms[0].action), utf8.ValidString(forms[0].action))
+				}
+			} else if forms[0].action != tc.wantAction {
+				t.Errorf("action = %q, want %q", forms[0].action, tc.wantAction)
+			}
+		})
+	}
 }

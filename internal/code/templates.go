@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/partprogramming09/webscope/internal/fsx"
 )
@@ -19,8 +20,6 @@ const (
 )
 
 var (
-	formStartRe     = regexp.MustCompile(`(?i)<form(?:\s|>)`)
-	formCloseRe     = regexp.MustCompile(`(?i)</form\s*>`)
 	tplAttrRe       = regexp.MustCompile(`(?i)([a-zA-Z_:@][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
 	bladeMethodRe   = regexp.MustCompile(`(?i)@method\s*\(\s*['"]([a-zA-Z]+)['"]\s*\)`)
 	bladeURLRe      = regexp.MustCompile(`^\{\{\s*url\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}$`)
@@ -167,14 +166,54 @@ type parsedForm struct {
 	body          string
 }
 
+// indexFormStart finds the next case-insensitive "<form" followed by whitespace or '>' starting at from.
+func indexFormStart(text string, from int) int {
+	for from < len(text) {
+		rel := strings.IndexByte(text[from:], '<')
+		if rel < 0 {
+			return -1
+		}
+		i := from + rel
+		if i+5 < len(text) && strings.EqualFold(text[i+1:i+5], "form") {
+			c := text[i+5]
+			if c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				return i
+			}
+		}
+		from = i + 1
+	}
+	return -1
+}
+
+// indexFormClose finds the next case-insensitive "</form...>" in s, returning its [start, end) offsets.
+func indexFormClose(s string) (int, int, bool) {
+	for pos := 0; pos < len(s); {
+		rel := strings.IndexByte(s[pos:], '<')
+		if rel < 0 {
+			return 0, 0, false
+		}
+		i := pos + rel
+		if i+6 < len(s) && s[i+1] == '/' && strings.EqualFold(s[i+2:i+6], "form") {
+			j := i + 6
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+				j++
+			}
+			if j < len(s) && s[j] == '>' {
+				return i, j + 1, true
+			}
+		}
+		pos = i + 1
+	}
+	return 0, 0, false
+}
+
 // findFormOpenTag scans from offset for the next <form ...> opening tag, skipping quoted strings and template blocks so '->' inside Blade attributes does not close the tag early.
 func findFormOpenTag(text string, from int) (start, openEnd int, attrs string, ok bool) {
 	for from < len(text) {
-		loc := formStartRe.FindStringIndex(text[from:])
-		if loc == nil {
+		start = indexFormStart(text, from)
+		if start < 0 {
 			return 0, 0, "", false
 		}
-		start = from + loc[0]
 		i := start + len("<form")
 		limit := start + maxFormTagBytes
 		if limit > len(text) {
@@ -224,7 +263,7 @@ func findFormOpenTag(text string, from int) (start, openEnd int, attrs string, o
 		if closed {
 			return start, openEnd, attrs, true
 		}
-		from = start + len("<form")
+		from = limit
 	}
 	return 0, 0, "", false
 }
@@ -232,26 +271,30 @@ func findFormOpenTag(text string, from int) (start, openEnd int, attrs string, o
 // parseTemplateForms extracts all <form> elements from text with a linear scan and a per-form body cap.
 func parseTemplateForms(text string) []parsedForm {
 	var forms []parsedForm
-	pos := 0
+	pos, line, linePos := 0, 1, 0
 	for pos < len(text) {
 		start, openEnd, attrs, ok := findFormOpenTag(text, pos)
 		if !ok {
 			break
 		}
+		line += strings.Count(text[linePos:start], "\n")
+		linePos = start
 		bodyLimit := openEnd + maxFormBytes
 		if bodyLimit > len(text) {
 			bodyLimit = len(text)
 		}
 		body := text[openEnd:bodyLimit]
 		nextPos := bodyLimit
-		if closeLoc := formCloseRe.FindStringIndex(body); closeLoc != nil {
-			body = body[:closeLoc[0]]
-			nextPos = openEnd + closeLoc[1]
+		if cs, ce, ok := indexFormClose(body); ok {
+			body = body[:cs]
+			nextPos = openEnd + ce
 		}
 		attrMap := parseTagAttrs(attrs)
 		method := strings.ToUpper(strings.TrimSpace(attrMap["method"]))
 		if method == "" {
 			method = "GET"
+		} else if !isASCIIAlpha(method) {
+			method = "?"
 		}
 		if ov := formMethodOverride(body); ov != "" {
 			method = ov
@@ -263,7 +306,7 @@ func parseTemplateForms(text string) []parsedForm {
 			aspController: strings.TrimSpace(attrMap["asp-controller"]),
 			aspAction:     strings.TrimSpace(attrMap["asp-action"]),
 			hasActionAttr: strings.TrimSpace(attrMap["action"]) != "",
-			line:          lineAt(text, start),
+			line:          line,
 			body:          body,
 		})
 		pos = nextPos
@@ -273,6 +316,9 @@ func parseTemplateForms(text string) []parsedForm {
 
 // parseTagAttrs parses HTML attributes into a lowercase-keyed map.
 func parseTagAttrs(raw string) map[string]string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
 	attrs := map[string]string{}
 	for _, m := range tplAttrRe.FindAllStringSubmatch(raw, -1) {
 		key := strings.ToLower(m[1])
@@ -288,21 +334,84 @@ func parseTagAttrs(raw string) map[string]string {
 	return attrs
 }
 
-// formMethodOverride checks for Blade @method('PUT') or hidden _method inputs inside a form body.
+// formMethodOverride checks for Blade @method('PUT') or hidden _method inputs inside a form body, ignoring template comments.
 func formMethodOverride(body string) string {
-	if m := bladeMethodRe.FindStringSubmatch(body); m != nil {
+	if body == "" {
+		return ""
+	}
+	clean := stripTemplateComments(body)
+	if m := bladeMethodRe.FindStringSubmatch(clean); m != nil {
 		return strings.ToUpper(m[1])
 	}
-	for _, m := range formFieldTagRe.FindAllStringSubmatch(body, -1) {
+	for _, m := range formFieldTagRe.FindAllStringSubmatch(clean, -1) {
 		if !strings.EqualFold(m[1], "input") {
 			continue
 		}
 		attrs := parseTagAttrs(m[2])
-		if strings.EqualFold(attrs["type"], "hidden") && attrs["name"] == "_method" && strings.TrimSpace(attrs["value"]) != "" {
-			return strings.ToUpper(strings.TrimSpace(attrs["value"]))
+		if strings.EqualFold(attrs["type"], "hidden") && attrs["name"] == "_method" {
+			if val := strings.ToUpper(strings.TrimSpace(attrs["value"])); isASCIIAlpha(val) {
+				return val
+			}
 		}
 	}
 	return ""
+}
+
+// stripTemplateComments removes HTML (<!-- -->), Blade ({{-- --}}), Django ({# #}) and Razor (@* *@) comments.
+func stripTemplateComments(s string) string {
+	if !strings.Contains(s, "<!--") && !strings.Contains(s, "{{--") && !strings.Contains(s, "{#") && !strings.Contains(s, "@*") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		var closeSeq string
+		var startLen int
+		switch {
+		case strings.HasPrefix(s[i:], "<!--"):
+			startLen, closeSeq = 4, "-->"
+		case strings.HasPrefix(s[i:], "{{--"):
+			startLen, closeSeq = 4, "--}}"
+		case strings.HasPrefix(s[i:], "{#"):
+			startLen, closeSeq = 2, "#}"
+		case strings.HasPrefix(s[i:], "@*"):
+			startLen, closeSeq = 2, "*@"
+		}
+		if startLen > 0 {
+			if end := strings.Index(s[i+startLen:], closeSeq); end >= 0 {
+				i += startLen + end + len(closeSeq)
+				continue
+			}
+			break
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+// isASCIIAlpha reports whether s is non-empty and consists only of uppercase ASCII letters.
+func isASCIIAlpha(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'A' || s[i] > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// cutUTF8 truncates s to at most max bytes without splitting a UTF-8 rune.
+func cutUTF8(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
 }
 
 // normalizeFormAction returns the normalized form action, or "-" when missing.
@@ -317,8 +426,9 @@ func normalizeFormAction(attrs map[string]string) string {
 	if m := bladeURLRe.FindStringSubmatch(raw); m != nil {
 		raw = m[1]
 	}
+	raw = strings.Join(strings.Fields(raw), " ")
 	if len(raw) > maxActionBytes {
-		raw = raw[:maxActionBytes]
+		raw = cutUTF8(raw, maxActionBytes)
 	}
 	return raw
 }
@@ -391,11 +501,23 @@ func backendNamedRoutes(base string) map[string]string {
 
 // templateFormFields reads the input/select/textarea field names of the <form> at file:line.
 func templateFormFields(file string, line int) ([]sent, []string) {
-	text, ok := readTemplateFile(file)
-	if !ok {
-		return nil, []string{"the file could not be read"}
+	return templateFormFieldsIn(nil, file, line)
+}
+
+// templateFormFieldsIn reads the form fields at file:line, reusing parsed forms cached per file when cache is non-nil.
+func templateFormFieldsIn(cache map[string][]parsedForm, file string, line int) ([]sent, []string) {
+	forms, cached := cache[file]
+	if !cached {
+		text, ok := readTemplateFile(file)
+		if !ok {
+			return nil, []string{"the file could not be read"}
+		}
+		forms = parseTemplateForms(text)
+		if cache != nil {
+			cache[file] = forms
+		}
 	}
-	for _, fm := range parseTemplateForms(text) {
+	for _, fm := range forms {
 		if fm.line != line {
 			continue
 		}

@@ -8,7 +8,8 @@ One entry per version, newest first. Tool names are `query`, `page`, `check` and
 
 - **Backend route names (`laravel.go`, `py_back.go`, `net_back.go`).** Added `name` to `backRoute` (never printed in `map_back` or other non-template outputs): Laravel reads `->name('...')` and `Route::resource`/`apiResource` action names; Django reads `name='...'` with `app_name:` prefix; ASP.NET indexes `Controller.Action` without the `Controller` suffix.
 - **Template resolution (`templates.go`).** `templatesStd.Modules` lazily indexes named routes from the detected backend under the same root and replaces matching form actions with the normalized URI; unmatched names keep the raw expression unchanged.
-- Checked: `TestTemplatesNamedRoutes`, `go vet`, `gofmt`, `go test -race`.
+- **Parser hardening (`templates.go`, `contract.go`).** Unclosed `<form` tags advance past the 4 KiB window and line numbers are counted incrementally so hostile inputs stay linear; `contract` caches parsed template forms per file; `formMethodOverride` strips `<!-- -->`, `{{-- --}}`, `{# #}` and `@* *@` comments; non-letter `method=` values become `?`; action whitespace collapses to one space and truncates on a UTF-8 rune boundary. Known limits: nested `<form>` tags and two forms on the same line are not handled separately.
+- Checked: `TestTemplatesNamedRoutes`, `TestTemplatesParserLimits`, `go vet`, `gofmt`, `go test -race`.
 
 ## 0.7.43 — 2026-12-11
 

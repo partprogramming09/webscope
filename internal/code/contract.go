@@ -182,6 +182,7 @@ func (c *Tool) frontSide(routes []backRoute, route backRoute, rs ruleSet) []stri
 	}
 	snake := caseConverter(froot)
 	types := &typeIndex{root: froot} // types live anywhere in the front (src/types too), read once for every call
+	tplForms := map[string][]parsedForm{}
 	how := "(names compared as written)"
 	if snake {
 		how = "(camelCase -> snake_case: axios-case-converter)"
@@ -213,7 +214,7 @@ func (c *Tool) frontSide(routes []backRoute, route backRoute, rs ruleSet) []stri
 				unresolved []string
 			)
 			if isTemplateFile(path) {
-				fields, unresolved = templateFormFields(path, ln)
+				fields, unresolved = templateFormFieldsIn(tplForms, path, ln)
 			} else {
 				fields, unresolved = sentFieldsIn(types, path, ln)
 			}
