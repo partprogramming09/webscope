@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.48 — 2026-12-11
+
+**`code doctor` says which tenancy it sees, and the docs describe the three forms.**
+
+- **`tenancy:` line (`doctor.go`).** `tenancy: hyn | stancl | template | custom query | none`; with Hyn or stancl the database line still lists up to 4 host names or domains. A `{tenant}` URL is not pinged (`WEBSCOPE_DB_URL: template · … no ping`).
+- **Docs (`docs/reference.md`, `README.md`).** The three forms, the name pattern, PostgreSQL's tenant as a schema (stancl with `PostgreSQLSchemaManager` fits; one database per tenant uses the template) and `WEBSCOPE_TENANT_QUERY` for another prefix or suffix.
+- Checked: `TestDoctorSaysWhichTenancyItSees` (hyn, stancl, custom, none, template on SQLite), `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.47 — 2026-12-11
 
 **`WEBSCOPE_DB_URL` can be a template with `{tenant}`: one database per customer, no central one.**
