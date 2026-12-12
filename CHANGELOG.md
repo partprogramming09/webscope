@@ -9,7 +9,8 @@ One entry per version, newest first. Tool names are `query`, `page`, `check` and
 - **Detection and selection (`stack.go`).** When `Detect(WEBSCOPE_FRONT)` finds `laravel-std`, `laravel-modules`, `django` or `aspnet`, the frontend side resolves to `templates` (`<marker> (server-rendered templates)`); `WEBSCOPE_STACK` accepts `templates` on the frontend side and lists it in invalid-value notes. When `WEBSCOPE_FRONT` is unset, the default frontend adapter is unchanged.
 - **Template form scanner (`templates.go`).** Scans `resources/views/**/*.blade.php`, `**/templates/**/*.html` and `Views/` / `Pages/**/*.cshtml` (skipping files over 1 MiB and capping unclosed forms at 64 KiB), groups screens and `<form>` calls by first subdirectory under the template root (`shared` at root), defaults missing `method` to `GET`, applies `@method(...)` and hidden `_method` overrides, unwraps `{{ url('...') }}`, uses `-` when `action` is missing and caps expressions at 80 bytes.
 - **Contract form fields (`contract.go`, `templates.go`).** `code contract` uses `templatesStd.Modules` when the frontend is `templates` and reads `name=` and Razor `asp-for=` fields from `<input>`, `<select>` and `<textarea>` (excluding `_token`, `_method`, `csrfmiddlewaretoken`, `__RequestVerificationToken` and unnamed submit/button inputs). Output for JS/TS frontends is unchanged.
-- Checked: `TestTemplatesFixtures`, `TestTemplatesFormEdges`, `TestTemplatesStackSelection`, `go vet`, `gofmt`, `go test -race`.
+- **`flows` header filter (`flows.go`).** `code flows` now skips only `Backend of «` and `routes read from: ` header lines instead of dropping the first two lines unconditionally, so non-Laravel backends (Django, ASP.NET, Node, generic) no longer lose their first route.
+- Checked: `TestTemplatesFixtures`, `TestTemplatesFormEdges`, `TestTemplatesStackSelection`, `TestFlowsNonLaravelHeaderAndMissingFormLine`, `go vet`, `gofmt`, `go test -race`.
 
 ## 0.7.42 — 2026-12-11
 

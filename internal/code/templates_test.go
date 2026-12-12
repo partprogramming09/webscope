@@ -68,6 +68,13 @@ func TestTemplatesFixtures(t *testing.T) {
 			wants:   []string{"sends 2"},
 			forbids: []string{"__RequestVerificationToken", "missing"},
 		},
+		{
+			name:    "razor flows orders",
+			fixture: "razor",
+			action:  "flows",
+			args:    map[string]any{"module": "orders"},
+			wants:   []string{"api POST orders"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -121,6 +128,13 @@ func TestTemplatesFormEdges(t *testing.T) {
 			mod:   "orders",
 			wants: []string{"DELETE -  Views/Orders/Delete.cshtml:1"},
 		},
+		{
+			name:  "blade form tag with -> inside action attribute",
+			rel:   "resources/views/orders/edit.blade.php",
+			body:  `<form method="POST" action="{{ route('orders.update', $order->id) }}">@method('PUT')</form>`,
+			mod:   "orders",
+			wants: []string{"PUT {{ route('orders.update', $order->id) }}  resources/views/orders/edit.blade.php:1"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -173,6 +187,31 @@ func TestTemplatesStackSelection(t *testing.T) {
 		s := (&Tool{Backend: root}).stack()
 		if s.Front.Name() != "vue-modules" {
 			t.Fatalf("got front %q, want vue-modules", s.Front.Name())
+		}
+	})
+}
+
+func TestFlowsNonLaravelHeaderAndMissingFormLine(t *testing.T) {
+	t.Run("django backend with vue-std front keeps first route in flows", func(t *testing.T) {
+		back := filepath.Join("testdata", "stacks", "django")
+		front := filepath.Join("testdata", "stacks", "vue-std")
+		got, err := code(t, &Tool{Backend: back, Front: front}, "flows", map[string]any{"module": "orders"})
+		if err != nil {
+			t.Fatalf("flows error: %v", err)
+		}
+		if !strings.Contains(got, "api GET orders -> orders/urls.py:11") {
+			t.Errorf("flows missing first django route:\n%s", got)
+		}
+	})
+
+	t.Run("templateFormFields reports unresolved when line has no form", func(t *testing.T) {
+		file := filepath.Join("testdata", "stacks", "blade", "resources", "views", "orders", "create.blade.php")
+		fields, unresolved := templateFormFields(file, 999)
+		if len(fields) != 0 {
+			t.Errorf("got fields %v, want empty", fields)
+		}
+		if len(unresolved) != 1 || unresolved[0] != "no form on that line" {
+			t.Errorf("got unresolved %v, want [no form on that line]", unresolved)
 		}
 	})
 }

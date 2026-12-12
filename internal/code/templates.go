@@ -14,11 +14,12 @@ import (
 const (
 	maxTemplateBytes = 1 << 20 // 1 MiB cap per template file
 	maxFormBytes     = 64 << 10
+	maxFormTagBytes  = 4 << 10
 	maxActionBytes   = 80
 )
 
 var (
-	formOpenRe      = regexp.MustCompile(`(?is)<form(?:\s+([^>]*))?>`)
+	formStartRe     = regexp.MustCompile(`(?i)<form(?:\s|>)`)
 	formCloseRe     = regexp.MustCompile(`(?i)</form\s*>`)
 	tplAttrRe       = regexp.MustCompile(`(?i)([a-zA-Z_:@][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
 	bladeMethodRe   = regexp.MustCompile(`(?i)@method\s*\(\s*['"]([a-zA-Z]+)['"]\s*\)`)
@@ -145,20 +146,76 @@ type parsedForm struct {
 	body   string
 }
 
+// findFormOpenTag scans from offset for the next <form ...> opening tag, skipping quoted strings and template blocks so '->' inside Blade attributes does not close the tag early.
+func findFormOpenTag(text string, from int) (start, openEnd int, attrs string, ok bool) {
+	for from < len(text) {
+		loc := formStartRe.FindStringIndex(text[from:])
+		if loc == nil {
+			return 0, 0, "", false
+		}
+		start = from + loc[0]
+		i := start + len("<form")
+		limit := start + maxFormTagBytes
+		if limit > len(text) {
+			limit = len(text)
+		}
+		closed := false
+		for i < limit {
+			switch {
+			case strings.HasPrefix(text[i:], "{{"):
+				end := strings.Index(text[i+2:limit], "}}")
+				if end < 0 {
+					i = limit
+					continue
+				}
+				i += 2 + end + 2
+			case strings.HasPrefix(text[i:], "{!!"):
+				end := strings.Index(text[i+3:limit], "!!}")
+				if end < 0 {
+					i = limit
+					continue
+				}
+				i += 3 + end + 3
+			case strings.HasPrefix(text[i:], "{%"):
+				end := strings.Index(text[i+2:limit], "%}")
+				if end < 0 {
+					i = limit
+					continue
+				}
+				i += 2 + end + 2
+			case text[i] == '"' || text[i] == '\'':
+				q := text[i]
+				end := strings.IndexByte(text[i+1:limit], q)
+				if end < 0 {
+					i = limit
+					continue
+				}
+				i += 1 + end + 1
+			case text[i] == '>':
+				openEnd = i + 1
+				attrs = text[start+len("<form") : i]
+				closed = true
+				i = limit
+			default:
+				i++
+			}
+		}
+		if closed {
+			return start, openEnd, attrs, true
+		}
+		from = start + len("<form")
+	}
+	return 0, 0, "", false
+}
+
 // parseTemplateForms extracts all <form> elements from text with a linear scan and a per-form body cap.
 func parseTemplateForms(text string) []parsedForm {
 	var forms []parsedForm
 	pos := 0
 	for pos < len(text) {
-		loc := formOpenRe.FindStringSubmatchIndex(text[pos:])
-		if loc == nil {
+		start, openEnd, attrs, ok := findFormOpenTag(text, pos)
+		if !ok {
 			break
-		}
-		start := pos + loc[0]
-		openEnd := pos + loc[1]
-		attrs := ""
-		if loc[2] >= 0 {
-			attrs = text[pos+loc[2] : pos+loc[3]]
 		}
 		bodyLimit := openEnd + maxFormBytes
 		if bodyLimit > len(text) {
@@ -275,5 +332,5 @@ func templateFormFields(file string, line int) ([]sent, []string) {
 		}
 		return fields, nil
 	}
-	return nil, nil
+	return nil, []string{"no form on that line"}
 }

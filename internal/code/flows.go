@@ -30,8 +30,9 @@ func (c *Tool) flowParts(args map[string]any) (screens, endpoints string, found 
 	}
 	lines := strings.Split(back, "\n")
 	var keep []string
-	for _, l := range lines[min(2, len(lines)):] {
-		if strings.HasPrefix(l, "## front ") || strings.HasPrefix(l, "route ") || l == "## backend" {
+	for _, l := range lines {
+		if strings.HasPrefix(l, "Backend of «") || strings.HasPrefix(l, "routes read from: ") ||
+			strings.HasPrefix(l, "## front ") || strings.HasPrefix(l, "route ") || l == "## backend" {
 			continue
 		}
 		keep = append(keep, l)
