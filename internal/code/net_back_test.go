@@ -24,14 +24,11 @@ func TestNetAndSpringMapBack(t *testing.T) {
 			query:   "orders",
 			adapter: "aspnet adapter",
 			want: []string{
-				"api GET orders/{} -> Controllers/OrdersController.cs:",
-				"OrdersController.GetOne",
-				"api POST orders -> Controllers/OrdersController.cs:",
-				"OrdersController.Create",
-				"api PUT orders/{} -> Controllers/OrdersController.cs:",
-				"tables: invoices, orders",
+				"api GET orders/{} -> Controllers/OrdersController.cs:15 OrdersController.GetOne\n  tables: orders",
+				"api POST orders -> Controllers/OrdersController.cs:22 OrdersController.Create\n  tables: orders",
+				"api PUT orders/{} -> Controllers/OrdersController.cs:29 OrdersController.Update\n  tables: invoices",
 			},
-			absent: []string{"commented", "estimate"},
+			absent: []string{"commented", "estimate", "tables: invoices, orders"},
 		},
 		{
 			name:    "aspnet-root-route",
@@ -39,6 +36,7 @@ func TestNetAndSpringMapBack(t *testing.T) {
 			query:   "health",
 			adapter: "aspnet adapter",
 			want:    []string{"api ANY health -> Controllers/OrdersController.cs:", "OrdersController.Health"},
+			absent:  []string{"tables:"},
 		},
 		{
 			name:    "aspnet-minimal-api",
@@ -58,16 +56,13 @@ func TestNetAndSpringMapBack(t *testing.T) {
 			query:   "orders",
 			adapter: "spring adapter",
 			want: []string{
-				"api GET orders/{} -> src/main/java/demo/OrderController.java:",
-				"OrderController.getOne",
-				"api POST orders -> src/main/java/demo/OrderController.java:",
-				"OrderController.create",
-				"api DELETE orders/a -> src/main/java/demo/OrderController.java:",
-				"api DELETE orders/b -> src/main/java/demo/OrderController.java:",
-				"api GET orders/ping -> src/main/java/demo/OrderController.java:",
-				"tables: order_audit, orders",
+				"api GET orders/{} -> src/main/java/demo/OrderController.java:17 OrderController.getOne\n  tables: order_audit, orders",
+				"api POST orders -> src/main/java/demo/OrderController.java:22 OrderController.create\n  tables: order_audit, orders",
+				"api DELETE orders/a -> src/main/java/demo/OrderController.java:29 OrderController.deleteBoth",
+				"api DELETE orders/b -> src/main/java/demo/OrderController.java:29 OrderController.deleteBoth",
+				"api GET orders/ping -> src/main/java/demo/OrderController.java:32 OrderController.ping",
 			},
-			absent: []string{"commented", "estimate"},
+			absent: []string{"commented", "estimate", "OrderController.ping\n  tables:", "OrderController.deleteBoth\n  tables:"},
 		},
 	}
 	for _, c := range cases {
@@ -271,6 +266,79 @@ public class WeatherController : ControllerBase {
 		}
 		if strings.Contains(csOut, "GetWeather") {
 			t.Errorf("aspnet routes leaked Name= parameter:\n%s", csOut)
+		}
+	})
+
+	t.Run("tables-word-boundary-and-receiver", func(t *testing.T) {
+		// Finding 11 (ASP.NET): order.Items.Count must not attribute DbSet Items when DbContext is _db
+		csDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(csDir, "App.csproj"), []byte(`<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dbCtx := `public class AppDbContext : DbContext {
+    public DbSet<Order> Orders { get; set; }
+    public DbSet<Item> Items { get; set; }
+}
+`
+		if err := os.WriteFile(filepath.Join(csDir, "AppDbContext.cs"), []byte(dbCtx), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		csCtrl := `[ApiController]
+[Route("api/orders")]
+public class OrdersController : ControllerBase {
+    private readonly AppDbContext _db;
+    public OrdersController(AppDbContext db) => _db = db;
+
+    [HttpGet("count")]
+    public int Count(Order order) {
+        return order.Items.Count;
+    }
+
+    [HttpGet("all")]
+    public object All() {
+        return _db.Items.ToList();
+    }
+}
+`
+		if err := os.WriteFile(filepath.Join(csDir, "OrdersController.cs"), []byte(csCtrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		csOut, err := (&Tool{Backend: csDir}).mapBack(map[string]any{"query": "orders"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(csOut, "OrdersController.Count\n  tables:") {
+			t.Errorf("order.Items.Count falsely attributed DbSet Items:\n%s", csOut)
+		}
+		if !strings.Contains(csOut, "OrdersController.All\n  tables: Items") {
+			t.Errorf("_db.Items should attribute Items:\n%s", csOut)
+		}
+
+		// Finding 11 (Spring): PreOrderRepository must not match OrderRepository
+		spDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(spDir, "pom.xml"), []byte(`<project>org.springframework.boot</project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(spDir, "OrderRepository.java"), []byte(`public interface OrderRepository extends JpaRepository<Order, Long> {}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		spCtrl := `@RestController
+@RequestMapping("/api/pre")
+public class PreController {
+    private final PreOrderRepository pre;
+    @GetMapping("/list")
+    public String list() { return pre.findAll(); }
+}
+`
+		if err := os.WriteFile(filepath.Join(spDir, "PreController.java"), []byte(spCtrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		spOut, err := (&Tool{Backend: spDir}).mapBack(map[string]any{"query": "pre"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(spOut, "tables:") {
+			t.Errorf("PreOrderRepository falsely matched OrderRepository:\n%s", spOut)
 		}
 	})
 

@@ -772,19 +772,25 @@ func (c *Tool) mapBackNode(st Stack, query, reqMethod string, captured bool) (st
 			l += "  <- " + strings.Join(cross[:min(2, len(cross))], ", ")
 		}
 		out = append(out, l)
-		tables, cached := tableCache[file]
+		cacheKey := file
+		if isJvmNetBack(st.Back) {
+			cacheKey = file + ":" + ln
+		}
+		tables, cached := tableCache[cacheKey]
 		if !cached {
+			lnNum := 0
+			fmt.Sscanf(ln, "%d", &lnNum)
 			switch {
 			case isPyBack(st.Back):
 				tables = pyTables(root, file)
 			case st.Back.Name() == "aspnet":
-				tables = aspnetTables(nIdx, file)
+				tables = aspnetTables(nIdx, file, lnNum, handler)
 			case st.Back.Name() == "spring":
-				tables = springTables(nIdx, file)
+				tables = springTables(nIdx, file, lnNum, handler)
 			default:
 				tables = nodeTables(root, file, pmap)
 			}
-			tableCache[file] = tables
+			tableCache[cacheKey] = tables
 		}
 		if len(tables) > 0 {
 			out = append(out, "  tables: "+strings.Join(tables, ", "))
