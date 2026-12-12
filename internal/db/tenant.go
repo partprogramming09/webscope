@@ -30,6 +30,8 @@ const (
 // templateMark in WEBSCOPE_DB_URL means one database per customer and no central one: the tenant of the call replaces it.
 const templateMark = "{tenant}"
 
+var errNoTenantForTemplate = errors.New("WEBSCOPE_DB_URL is a template ({tenant}) and the call named no tenant")
+
 // Template reports whether the URL is a template with {tenant}.
 func (s *Source) Template() bool { return strings.Contains(s.URL, templateMark) }
 

@@ -58,14 +58,24 @@ func (s *Source) conn(database string) (*sql.DB, string, error) {
 	if db, ok := s.dbs[database]; ok {
 		return db, s.driver, nil
 	}
-	db, driver, err := openDB(s.URL, database)
+	raw, key := s.URL, database
+	if s.Template() { // no central database: the tenant is the name in the URL, and nothing else may reach a connection
+		switch {
+		case database == "":
+			return nil, "", errNoTenantForTemplate
+		case !ValidTenant(database):
+			return nil, "", fmt.Errorf("%q is not a valid tenant name (letters, digits, _ and -; at most 64 bytes; not starting with -)", database)
+		}
+		raw, database = strings.ReplaceAll(raw, templateMark, database), ""
+	}
+	db, driver, err := openDB(raw, database)
 	if err != nil {
 		return nil, "", err
 	}
 	if s.dbs == nil {
 		s.dbs = map[string]*sql.DB{}
 	}
-	s.dbs[database], s.driver = db, driver
+	s.dbs[key], s.driver = db, driver
 	return db, driver, nil
 }
 
@@ -83,6 +93,9 @@ func (s *Source) Ping(ctx context.Context) error {
 
 // Open is the connection to the URL's database, or to the database of tenant (an fqdn) found in the central one.
 func (s *Source) Open(ctx context.Context, tenant string) (*sql.DB, string, error) {
+	if s.Template() {
+		return s.conn(tenant)
+	}
 	db, driver, err := s.conn("")
 	if err != nil || tenant == "" {
 		return db, driver, err
@@ -435,9 +448,9 @@ func openDB(raw, database string) (*sql.DB, string, error) {
 	return nil, "", fmt.Errorf("unsupported database URL scheme %q: use mysql or sqlite, postgres or sqlserver", u.Scheme)
 }
 
-// Password is the password inside a database URL, or "".
+// Password is the password inside a database URL, or "". The {tenant} mark of a template is read as a name.
 func Password(raw string) string {
-	if u, err := url.Parse(raw); err == nil && u.User != nil {
+	if u, err := url.Parse(strings.ReplaceAll(raw, templateMark, "x")); err == nil && u.User != nil {
 		pw, _ := u.User.Password()
 		return pw
 	}
@@ -596,6 +609,10 @@ func Failure(err error, tenant string) string {
 		next = "the database is not reachable at that address: start it or open its tunnel, check the host and port in WEBSCOPE_DB_URL; code(doctor) checks the setup in one call."
 	case ConnKind(msg) == "db_perm":
 		next = "the read-only user or its password was refused: check the user and password in WEBSCOPE_DB_URL and that the user may SELECT from this database; code(doctor) checks the setup in one call."
+	case strings.Contains(msg, "WEBSCOPE_DB_URL is a template"):
+		next = "pass tenant (the name that replaces {tenant})."
+	case strings.Contains(msg, "is not a valid tenant name"):
+		next = "pass tenant as the name that replaces {tenant} in WEBSCOPE_DB_URL."
 	case strings.Contains(msg, "central database has no tenant tables"):
 		next = "this database is not a central one: omit tenant, or set WEBSCOPE_TENANT_QUERY to the query that finds the database of a tenant (one ? for the tenant, one column back)."
 	case writeVerb.MatchString(msg) || strings.Contains(msg, " is a write"):

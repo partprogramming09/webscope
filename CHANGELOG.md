@@ -2,6 +2,13 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.47 — 2026-12-11
+
+**`WEBSCOPE_DB_URL` can be a template with `{tenant}`: one database per customer, no central one.**
+
+- **Template (`query.go`, `tenant.go`).** If the URL holds `{tenant}`, the `tenant` of the call (a name, not a host) is checked against `^[A-Za-z0-9_][A-Za-z0-9_-]*$` (at most 64 bytes) and replaces the mark; one connection is cached per tenant. A name that fails the check opens nothing. No tenant: `Failed: WEBSCOPE_DB_URL is a template ({tenant}) and the call named no tenant. Next: pass tenant (the name that replaces {tenant}).` `TenantNames`, `OnlyTenant` and `Ping` never touch the literal template. `Password` reads the mark as a name so a template with `{tenant}` in the host still hides the password.
+- Checked: SQLite template fixture, a hostile-name table (`../x`, `a/b`, `a;b`, `%7B`, `a b`, `-x`, empty, 65 bytes, `x.db?mode=rwc`, NUL, backslash: error, no connection cached, no file created, nothing written outside the folder), the password never in an error for PostgreSQL, MySQL and SQL Server templates, `go vet`, `gofmt`, `go test -race`. Not checked: a template against a real PostgreSQL, MySQL or SQL Server server.
+
 ## 0.7.46 — 2026-12-11
 
 **`query`, `check` and `code` find a tenant's database with stancl/tenancy too, with no `WEBSCOPE_TENANT_QUERY`.**
