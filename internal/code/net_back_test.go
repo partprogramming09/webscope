@@ -191,3 +191,102 @@ func TestNetAndSpringEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestNetAndSpringContract(t *testing.T) {
+	t.Setenv("WEBSCOPE_STACK", "")
+	cases := []struct {
+		name, dir, endpoint string
+		want, absent        []string
+	}{
+		{
+			name:     "aspnet-dto-inheritance",
+			dir:      "dotnet",
+			endpoint: "POST /api/orders",
+			want:     []string{"contract POST orders -> OrdersController.Create", "rules OrderDto  Dtos/OrderDto.cs: 3 keys, 2 required"},
+			absent:   []string{"Ignored", "incomplete"},
+		},
+		{
+			name:     "aspnet-record",
+			dir:      "dotnet",
+			endpoint: "PUT /api/orders/1",
+			want:     []string{"contract PUT orders/{} -> OrdersController.Update", "rules OrderIn  Dtos/OrderDto.cs: 2 keys, 1 required"},
+		},
+		{
+			name:     "spring-request-inheritance",
+			dir:      "spring",
+			endpoint: "POST /api/orders",
+			want:     []string{"contract POST orders -> OrderController.create", "rules OrderRequest  src/main/java/demo/OrderRequest.java: 3 keys, 2 required"},
+			absent:   []string{"ignored", "incomplete"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := filepath.Join("testdata", "stacks", c.dir)
+			out, err := (&Tool{Backend: root}).contract(map[string]any{"endpoint": c.endpoint})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("missing %q in:\n%s", w, out)
+				}
+			}
+			for _, a := range c.absent {
+				if strings.Contains(out, a) {
+					t.Errorf("unexpected %q in:\n%s", a, out)
+				}
+			}
+		})
+	}
+
+	t.Run("missing-dto-and-external-type", func(t *testing.T) {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "App.csproj"), []byte(`<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ctrl := "[ApiController]\n[Route(\"api/items\")]\npublic class ItemsController {\n  [HttpPost]\n  public void Add([FromBody] MissingDto dto) {}\n}\n"
+		if err := os.WriteFile(filepath.Join(d, "ItemsController.cs"), []byte(ctrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := (&Tool{Backend: d}).contract(map[string]any{"endpoint": "POST /api/items"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "rules MissingDto (file not found") {
+			t.Errorf("expected missing DTO notice, got:\n%s", out)
+		}
+		rs, _, _, _, _ := aspnetBack{}.Rules(d, backRoute{method: "POST", uri: "items", action: filepath.Join(d, "ItemsController.cs") + ":5 ItemsController.Add"})
+		if rs.literal {
+			t.Errorf("missing DTO must set literal=false")
+		}
+
+		d2 := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d2, "pom.xml"), []byte(`<project>org.springframework.boot</project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		jctrl := "@RestController\n@RequestMapping(\"/api/items\")\npublic class ItemController {\n  @PostMapping\n  public void add(@Valid @RequestBody ExternalReq req) {}\n}\n"
+		if err := os.WriteFile(filepath.Join(d2, "ItemController.java"), []byte(jctrl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rs2, _, _, _, _ := springBack{}.Rules(d2, backRoute{method: "POST", uri: "items", action: filepath.Join(d2, "ItemController.java") + ":5 ItemController.add"})
+		if rs2.literal || rs2.file != "" {
+			t.Errorf("external Java type must have literal=false and empty file, got %+v", rs2)
+		}
+	})
+}
+
+func TestNetAndSpringFlowsAndCases(t *testing.T) {
+	t.Setenv("WEBSCOPE_STACK", "")
+	front := filepath.Join("testdata", "stacks", "vue-std")
+	for _, dir := range []string{"dotnet", "spring"} {
+		t.Run(dir, func(t *testing.T) {
+			tl := &Tool{Backend: filepath.Join("testdata", "stacks", dir), Front: front}
+			if _, err := tl.flows(map[string]any{"module": "orders"}); err != nil {
+				t.Errorf("flows(%s): %v", dir, err)
+			}
+			if _, err := tl.cases(map[string]any{"module": "orders"}); err != nil {
+				t.Errorf("cases(%s): %v", dir, err)
+			}
+		})
+	}
+}

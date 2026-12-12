@@ -104,6 +104,8 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 				out = append(out, "incomplete: the rules are not all declared statically (serializer or model built at run time): keys may be missing, so «sent, not in rules» is left out")
 			case isNodeBack(back):
 				out = append(out, "incomplete: the rules are not all declared statically (schema or DTO built at run time): keys may be missing, so «sent, not in rules» is left out")
+			case isJvmNetBack(back):
+				out = append(out, "incomplete: the rules are not all declared statically (DTO or request class not fully resolved): keys may be missing, so «sent, not in rules» is left out")
 			default:
 				out = append(out, "incomplete: the rules are not a plain [ … ] (array_merge, parent::rules(), +): keys may be missing, so «sent, not in rules» is left out")
 			}

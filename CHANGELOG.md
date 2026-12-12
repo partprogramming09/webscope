@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.41 — 2026-12-11
+
+**`contract`, `flows` and `cases` read ASP.NET DTOs and Spring validation.**
+
+- **ASP.NET (`net_contract.go`).** Follows `[FromBody] Type` (or the sole custom-class parameter in an `[ApiController]` action) to the DTO class or `record` under `WEBSCOPE_BACKEND`, reading `public` properties (`[Required]` or `required` → required, `Type?` → nullable), `record` parameters and one level of local inheritance; unresolved types mark `literal=false`.
+- **Spring (`net_contract.go`).** Follows `@Valid @RequestBody Type` / `@Validated @RequestBody Type` to the Java class or `record` under `WEBSCOPE_BACKEND`, reading fields/components (`@NotNull`, `@NotBlank`, `@NotEmpty` → required) and one level of local inheritance; unresolved types mark `literal=false`.
+- **`contract` dispatch.** Adds neutral incomplete-rule wording for `aspnet` and `spring`; `flows` and `cases` work with `aspnet`/`spring` backends and frontend fixtures without panics.
+- Checked: `TestNetAndSpringContract`, `TestNetAndSpringFlowsAndCases`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.40 — 2026-12-11
 
 **`aspnet` and `spring` exact backend adapters in `map_back`, `consumers` and `fields`.** ASP.NET Core and Spring Boot backends no longer fall back to the generic estimate.
