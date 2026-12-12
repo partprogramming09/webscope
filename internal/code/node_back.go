@@ -173,6 +173,50 @@ func joinPrefix(a, b string) string {
 	return strings.Trim(strings.Trim(a, "/")+"/"+strings.Trim(b, "/"), "/")
 }
 
+// parenIndex maps each '(' byte offset in a text to its matching ')' byte offset.
+type parenIndex map[int]int
+
+// indexParens matches all '(' and ')' in text in a single linear pass, respecting quotes and backslash escapes.
+func indexParens(text string) parenIndex {
+	closeOf := make(parenIndex)
+	var stack []int
+	var quote byte
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(text) {
+				i++
+				continue
+			}
+			if ch == quote || (ch == '\n' && quote != '`') {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if n := len(stack); n > 0 {
+				closeOf[stack[n-1]] = i
+				stack = stack[:n-1]
+			}
+		}
+	}
+	return closeOf
+}
+
+// block returns the substring inside the matching ( ... ) starting at openIdx, plus the index after ')'.
+func (p parenIndex) block(text string, openIdx int) (string, int, bool) {
+	closeIdx, ok := p[openIdx]
+	if !ok || openIdx < 0 || closeIdx <= openIdx || closeIdx >= len(text) {
+		return "", 0, false
+	}
+	return text[openIdx+1 : closeIdx], closeIdx + 1, true
+}
+
 const maxParenScan = 64 * 1024 // bytes scanned forward from '(' before giving up
 
 // parenBlock returns the substring inside the matching ( ... ) starting at openIdx, plus the index after ')'.
@@ -268,6 +312,7 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 	texts := map[string]string{}
 	type mount struct{ prefix, target string }
 	mounts, mounted := map[string][]mount{}, map[string]bool{}
+	parens := map[string]parenIndex{}
 	for _, f := range files {
 		if !isNodeSource(f) {
 			continue
@@ -277,9 +322,11 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			continue
 		}
 		texts[f] = src
+		pIdx := indexParens(src)
+		parens[f] = pIdx
 		imp := nodeImports(realRoot, f, src)
 		for _, loc := range expressUseStartRe.FindAllStringIndex(src, -1) {
-			argsBody, _, ok := parenBlock(src, loc[1]-1)
+			argsBody, _, ok := pIdx.block(src, loc[1]-1)
 			if !ok {
 				continue
 			}
@@ -367,12 +414,13 @@ func expressRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		}
 
 		// 2) Direct verb calls (supports multiline calls and any router identifier, requires leading "/").
+		pIdx := parens[f]
 		for _, m := range expressVerbStartRe.FindAllStringSubmatchIndex(text, -1) {
 			openIdx := strings.IndexByte(text[m[0]:m[1]], '(')
 			if openIdx < 0 {
 				continue
 			}
-			argsBody, _, ok := parenBlock(text, m[0]+openIdx)
+			argsBody, _, ok := pIdx.block(text, m[0]+openIdx)
 			if !ok {
 				continue
 			}

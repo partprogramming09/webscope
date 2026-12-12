@@ -198,6 +198,7 @@ type pyCache struct {
 	missing  map[string]bool
 	imports  map[string]map[string]string
 	index    map[string]*pyFileIndex
+	parens   map[string]parenIndex
 	methods  map[string][]string
 }
 
@@ -208,8 +209,22 @@ func newPyCache(realRoot string) *pyCache {
 		missing:  map[string]bool{},
 		imports:  map[string]map[string]string{},
 		index:    map[string]*pyFileIndex{},
+		parens:   map[string]parenIndex{},
 		methods:  map[string][]string{},
 	}
+}
+
+func (c *pyCache) parenIndex(file, text string) parenIndex {
+	pIdx, ok := c.parens[file]
+	if !ok {
+		pIdx = indexParens(text)
+		c.parens[file] = pIdx
+	}
+	return pIdx
+}
+
+func (c *pyCache) parenBlock(file, text string, openIdx int) (string, int, bool) {
+	return c.parenIndex(file, text).block(text, openIdx)
 }
 
 func (c *pyCache) getIndex(file, text string) *pyFileIndex {
@@ -445,8 +460,12 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		}
 		if src, ok := cache.read(f); ok {
 			texts[f] = src
+			pIdx := cache.parenIndex(f, src)
+			if len(pIdx) == 0 {
+				continue
+			}
 			for _, loc := range djangoPathCallRe.FindAllStringIndex(src, -1) {
-				if args, _, ok := parenBlock(src, loc[1]-1); ok {
+				if args, _, ok := pIdx.block(src, loc[1]-1); ok {
 					if parts := splitTopLevel(args); len(parts) >= 2 {
 						if p, ok := pyUnquote(parts[0]); ok {
 							if im := djangoIncludeRe.FindStringSubmatch(parts[1]); im != nil {
@@ -467,8 +486,12 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		}
 	}
 	return pyWalk(files, texts, mounts, mounted, func(f, text, prefix, _ string, add func(backRoute) bool) {
+		pIdx := cache.parenIndex(f, text)
+		if len(pIdx) == 0 {
+			return
+		}
 		for _, loc := range djangoPathCallRe.FindAllStringIndex(text, -1) {
-			args, _, ok := parenBlock(text, loc[1]-1)
+			args, _, ok := pIdx.block(text, loc[1]-1)
 			if !ok {
 				continue
 			}
@@ -515,7 +538,7 @@ func djangoRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			if !routers[recv] {
 				continue
 			}
-			args, _, ok := parenBlock(text, loc[1]-1)
+			args, _, ok := cache.parenBlock(f, text, loc[1]-1)
 			if !ok {
 				continue
 			}
@@ -574,8 +597,12 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			continue
 		}
 		texts[f], routerPrefix[f] = src, map[string]string{}
+		pIdx := cache.parenIndex(f, src)
+		if len(pIdx) == 0 {
+			continue
+		}
 		for _, m := range fastapiRouterRe.FindAllStringSubmatchIndex(src, -1) {
-			if args, _, ok := parenBlock(src, m[1]-1); ok {
+			if args, _, ok := pIdx.block(src, m[1]-1); ok {
 				if pm := pyKwPrefixRe.FindStringSubmatch(args); pm != nil {
 					routerPrefix[f][src[m[2]:m[3]]] = pm[1]
 				}
@@ -583,10 +610,25 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		}
 		imp := cache.getImports(f, src)
 		origs := pyImportOrigs(src)
-		for _, loc := range fastapiIncRe.FindAllStringIndex(src, -1) {
-			args, _, ok := parenBlock(src, loc[1]-1)
+		for pos := 0; pos < len(src); {
+			rel := strings.Index(src[pos:], ".include_router")
+			if rel < 0 {
+				break
+			}
+			idx := pos + rel + len(".include_router")
+			pos = idx
+			for idx < len(src) && (src[idx] == ' ' || src[idx] == '\t') {
+				idx++
+			}
+			if idx >= len(src) || src[idx] != '(' {
+				continue
+			}
+			args, _, ok := pIdx.block(src, idx)
+			if !ok {
+				continue
+			}
 			parts := splitTopLevel(args)
-			if !ok || len(parts) == 0 {
+			if len(parts) == 0 {
 				continue
 			}
 			ref := strings.TrimSpace(parts[0])
@@ -619,6 +661,10 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 		}
 	}
 	return pyWalk(files, texts, mounts, mounted, func(f, text, prefix, routerVar string, add func(backRoute) bool) {
+		pIdx := cache.parenIndex(f, text)
+		if len(pIdx) == 0 {
+			return
+		}
 		for _, dm := range fastapiDecRe.FindAllStringSubmatchIndex(text, -1) {
 			rName := text[dm[2]:dm[3]]
 			if routerVar != "" {
@@ -628,7 +674,7 @@ func fastapiRoutesCapped(realRoot string, files []string) ([]backRoute, bool) {
 			} else if mountedRouters[f+"\x00"+rName] {
 				continue
 			}
-			args, closeIdx, ok := parenBlock(text, dm[1]-1)
+			args, closeIdx, ok := cache.parenBlock(f, text, dm[1]-1)
 			if !ok {
 				continue
 			}

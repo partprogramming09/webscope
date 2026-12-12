@@ -440,22 +440,30 @@ func TestPyReviewFindings(t *testing.T) {
 	})
 
 	t.Run("4_dos_caps_under_2s", func(t *testing.T) {
-		// (a) Many unclosed path( calls in one file
-		var unclosed strings.Builder
-		unclosed.WriteString("from django.urls import path\n")
-		for i := 0; i < 4000; i++ {
-			unclosed.WriteString("path('x', fn\n")
-		}
-		rootA := genTree(t, map[string]string{
+		// (a-i) 300,000 unclosed path( calls in Django urls.py
+		rootDJ := genTree(t, map[string]string{
 			"manage.py": "",
-			"urls.py":   unclosed.String(),
+			"urls.py":   "from django.urls import path\n" + strings.Repeat("path(", 300000),
 		})
 		start := time.Now()
-		if _, err := (&Tool{Backend: rootA}).mapBack(map[string]any{"query": "x"}); err != nil {
+		if _, err := (&Tool{Backend: rootDJ}).mapBack(map[string]any{"query": "x"}); err != nil {
 			t.Fatal(err)
 		}
 		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("unclosed parens took %v, want <2s", d)
+			t.Errorf("django 300k unclosed path( took %v, want <2s", d)
+		}
+
+		// (a-ii) 100,000 unclosed a.include_router( calls in FastAPI main.py
+		rootFA := genTree(t, map[string]string{
+			"requirements.txt": "fastapi\n",
+			"main.py":          "from fastapi import FastAPI\napp = FastAPI()\n" + strings.Repeat("a.include_router(", 100000),
+		})
+		start = time.Now()
+		if _, err := (&Tool{Backend: rootFA}).mapBack(map[string]any{"query": "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("fastapi 100k unclosed include_router( took %v, want <2s", d)
 		}
 
 		// (b) 500 imports + 2000 path() calls
