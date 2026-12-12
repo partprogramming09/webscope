@@ -90,3 +90,43 @@ func TestATemplateNeverShowsThePassword(t *testing.T) {
 		}
 	}
 }
+
+func TestTenantConnectionsHaveACap(t *testing.T) {
+	s, dir := templateSource(t)
+	for i := 0; i < 20; i++ {
+		name := "t" + string(rune('a'+i))
+		db, err := sql.Open("sqlite", filepath.Join(dir, name+".db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.Exec("CREATE TABLE items (id INTEGER, name TEXT)")
+		db.Exec("INSERT INTO items VALUES (1, '" + name + "')")
+		db.Close()
+		if out, err := askTenant(t, s, name, "SELECT name FROM items"); err != nil || out != "name\n"+name+"\n(1 rows)" {
+			t.Fatalf("%s: %q, %v", name, out, err)
+		}
+	}
+	if len(s.dbs) > maxTenantConns+1 {
+		t.Errorf("%d connections cached, cap %d", len(s.dbs), maxTenantConns)
+	}
+}
+
+func TestATemplateWithTheMarkInTheUserOrPasswordIsRefused(t *testing.T) {
+	for raw, bad := range map[string]bool{
+		"mysql://{tenant}:pw@127.0.0.1:1/db":          true,
+		"mysql://u:p{tenant}w@127.0.0.1:1/db":         true,
+		"mysql://u:s3cret@127.0.0.1:1/{tenant}":       false,
+		"mysql://u:s3cret@{tenant}.example:1/db":      false,
+		"mysql://u:s3cret@127.0.0.1:1/db?x={tenant}@": false,
+	} {
+		s := &Source{URL: raw}
+		_, err := askTenant(t, s, "acme", "SELECT 1")
+		got := err != nil && strings.Contains(err.Error(), "has {tenant} in the user or password")
+		if got != bad || s.TemplateInUserinfo() != bad {
+			t.Errorf("%s: refused=%v (%v), want %v", raw, got, err, bad)
+		}
+		if bad && !strings.Contains(Failure(err, "acme"), "Next: put {tenant} in the database name or the host of WEBSCOPE_DB_URL.") {
+			t.Errorf("%s: %s", raw, Failure(err, "acme"))
+		}
+	}
+}

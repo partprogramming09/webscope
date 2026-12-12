@@ -28,6 +28,9 @@ func (c *Tool) doctor(ctx context.Context) string {
 	case c.Src == nil || c.Src.URL == "":
 		add("WEBSCOPE_DB_URL", "MISSING", "query, check and code fields need it")
 		fix("set WEBSCOPE_DB_URL to the read-only database (mysql://user:password@host:3306/db)")
+	case c.Src.TemplateInUserinfo():
+		add("WEBSCOPE_DB_URL", "FAIL", "{tenant} in the user or password")
+		fix("put {tenant} in the database name or the host of WEBSCOPE_DB_URL")
 	case c.Src.Template():
 		add("WEBSCOPE_DB_URL", "template", "one database per tenant, so no ping: a call names the tenant that replaces {tenant}")
 		add("tenancy", db.TenancyTemplate, "no central database; pass tenant on each call")

@@ -59,6 +59,9 @@ func (s *Source) conn(database string) (*sql.DB, string, error) {
 		return db, s.driver, nil
 	}
 	raw, key := s.URL, database
+	if s.TemplateInUserinfo() { // Redact only knows the password as written, so a {tenant} in it would leak the real one
+		return nil, "", errors.New("WEBSCOPE_DB_URL has {tenant} in the user or password")
+	}
 	if s.Template() { // no central database: the tenant is the name in the URL, and nothing else may reach a connection
 		switch {
 		case database == "":
@@ -75,8 +78,40 @@ func (s *Source) conn(database string) (*sql.DB, string, error) {
 	if s.dbs == nil {
 		s.dbs = map[string]*sql.DB{}
 	}
+	if key != "" {
+		s.evictTenantConns()
+	}
 	s.dbs[key], s.driver = db, driver
 	return db, driver, nil
+}
+
+// maxTenantConns bounds the pools kept besides the URL's own: any valid name opens one, so a caller cycling names would never stop.
+const maxTenantConns = 16
+
+// evictTenantConns closes tenant pools until there is room for one more. A query running on an evicted pool may fail; the next call reopens it.
+func (s *Source) evictTenantConns() {
+	for len(s.dbs) > maxTenantConns {
+		for k, d := range s.dbs {
+			if k != "" {
+				d.Close()
+				delete(s.dbs, k)
+				break
+			}
+		}
+	}
+}
+
+// TemplateInUserinfo is true when {tenant} sits in the user or password: the text before the last @ of the authority.
+func (s *Source) TemplateInUserinfo() bool {
+	_, rest, ok := strings.Cut(s.URL, "://")
+	if !ok {
+		return false
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	i := strings.LastIndex(rest, "@")
+	return i >= 0 && strings.Contains(rest[:i], templateMark)
 }
 
 // Ping runs SELECT 1 on the URL's database: nil when it answers, else the error as the driver gave it (it may carry the password: redact before showing).
@@ -143,7 +178,7 @@ func (s *Source) hostRows(ctx context.Context, n int) (*sql.Rows, context.Cancel
 	}
 	cols, from := "fqdn", "hostnames WHERE deleted_at IS NULL ORDER BY id"
 	if form == TenancyStancl {
-		cols, from = "domain", "domains ORDER BY id"
+		cols, from = "d.domain", "domains d JOIN tenants t ON t.id = d.tenant_id ORDER BY d.id"
 	}
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	rows, err := db.QueryContext(ctx, For(driver).Select(n, cols, from))
@@ -611,6 +646,8 @@ func Failure(err error, tenant string) string {
 		next = "the read-only user or its password was refused: check the user and password in WEBSCOPE_DB_URL and that the user may SELECT from this database; code(doctor) checks the setup in one call."
 	case strings.Contains(msg, "WEBSCOPE_DB_URL is a template"):
 		next = "pass tenant (the name that replaces {tenant})."
+	case strings.Contains(msg, "has {tenant} in the user or password"):
+		next = "put {tenant} in the database name or the host of WEBSCOPE_DB_URL."
 	case strings.Contains(msg, "is not a valid tenant name"):
 		next = "pass tenant as the name that replaces {tenant} in WEBSCOPE_DB_URL."
 	case strings.Contains(msg, "central database has no tenant tables"):

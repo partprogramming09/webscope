@@ -8,6 +8,9 @@ One entry per version, newest first. Tool names are `query`, `page`, `check` and
 
 - **`tenancy:` line (`doctor.go`).** `tenancy: hyn | stancl | template | custom query | none`; with Hyn or stancl the database line still lists up to 4 host names or domains. A `{tenant}` URL is not pinged (`WEBSCOPE_DB_URL: template · … no ping`).
 - **Docs (`docs/reference.md`, `README.md`).** The three forms, the name pattern, PostgreSQL's tenant as a schema (stancl with `PostgreSQLSchemaManager` fits; one database per tenant uses the template) and `WEBSCOPE_TENANT_QUERY` for another prefix or suffix.
+- **Review: connection cap (`query.go`).** Tenant pools are capped at 16 besides the URL's; over it, one is closed before another opens (a query running on it may fail and the next call reopens it).
+- **Review: `{tenant}` in the user or password** is refused (`Redact` could not hide the real password); `code doctor` says FAIL without pinging and `Next:` points to the database name or the host.
+- **Review: orphan stancl domains.** `domains` is joined with `tenants`, so a domain whose tenant is gone is neither listed nor taken as the only tenant.
 - Checked: `TestDoctorSaysWhichTenancyItSees` (hyn, stancl, custom, none, template on SQLite), `go vet`, `gofmt`, `go test -race`.
 
 ## 0.7.47 — 2026-12-11
