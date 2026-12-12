@@ -45,14 +45,14 @@ func TestLegacyListsEndpointsWithTheirCallersAndTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Legacy of «comercial/cotizadorX_new»", "3 PHP files, 2 with a caller", "estimate",
-		"server/grabar.php <- js/cotizaciones/cotiza.js:2", "W app_cotizaciones, app_cotiza_infogral, app_cotiza_notas", "R app_clientes, tm_users",
+	for _, want := range []string{"Legacy of «comercial/cotizadorX_new»", "3 endpoint files, 2 with a caller", "estimate",
+		"server/grabar.php <- js/cotizaciones/cotiza.js:2 ajax", "W app_cotizaciones, app_cotiza_infogral, app_cotiza_notas", "R app_clientes, tm_users",
 		"server/listar.php <- ", " (+1)", "no caller found: server/huerfano.php"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q:\n%s", want, out)
 		}
 	}
-	for _, not := range []string{"tm_otro_modulo", "tm_secret_dep", "tm_outside", "SECRET", "W the", "R the", "form", "valor"} {
+	for _, not := range []string{"tm_otro_modulo", "tm_secret_dep", "tm_outside", "SECRET", "W the", "R the", " the", "R form", "W form", "form,", "valor"} {
 		if strings.Contains(out, not) {
 			t.Errorf("must not contain %q:\n%s", not, out)
 		}
@@ -217,4 +217,112 @@ func TestLegacyKeepsTheComparisonWhenThereAreManyEndpoints(t *testing.T) {
 	if strings.Count(out, "no caller found") != 1 || strings.Contains(out, "number_399") {
 		t.Errorf("the files with no caller are one short line, not hundreds of names:\n...%s", out[max(0, len(out)-500):])
 	}
+}
+
+func TestLegacyBeyondPHPAndCallerKinds(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("app/default.asp", `<% rs.Open "SELECT * FROM asp_home" %>`)
+	write("app/save.aspx", `<% cmd.CommandText = "INSERT INTO aspx_orders (a) VALUES (1)"; %>`)
+	write("app/orders.jsp", `<% stmt.executeUpdate("UPDATE jsp_orders SET x=1"); %>`)
+	write("app/report.cfm", `<cfquery>SELECT * FROM cfm_reports</cfquery>`)
+	write("app/EXPORT.PHP", `<?php $db->query("SELECT * FROM php_exports"); ?>`)
+	write("app/index.html", strings.Join([]string{
+		`<form method="post" action="save.aspx"></form>`,
+		`<script>$.post('orders.jsp', {});</script>`,
+		`<a href="report.cfm">Report</a>`,
+		`<script>window.open('EXPORT.PHP');</script>`,
+	}, "\n"))
+
+	out, err := code(t, &Tool{Legacy: root}, "legacy", map[string]any{"path": "app"})
+	if err != nil {
+		t.Fatalf("legacy error: %v", err)
+	}
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"header counts all endpoint files", "5 endpoint files, 4 with a caller"},
+		{"aspx form caller and table", "save.aspx <- app/index.html:1 form  W aspx_orders"},
+		{"jsp ajax caller and table", "orders.jsp <- app/index.html:2 ajax  W jsp_orders"},
+		{"cfm link caller and table", "report.cfm <- app/index.html:3 link  R cfm_reports"},
+		{"uppercase PHP link caller and table", "EXPORT.PHP <- app/index.html:4 link  R php_exports"},
+		{"uncalled asp reported as no caller found", "no caller found: default.asp"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("lacks %q:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
+func TestLegacyReviewFixes(t *testing.T) {
+	t.Run("kelvin sign folder name does not panic", func(t *testing.T) {
+		root := t.TempDir()
+		kdir := strings.Repeat("\u212A", 8)
+		p := filepath.Join(root, kdir, "a.php")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("<?php $db->query('SELECT * FROM t'); ?>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "caller.js"), []byte("$.get('kkkkkkkk/a.php');\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := code(t, &Tool{Legacy: root}, "legacy", map[string]any{"path": kdir})
+		if err != nil {
+			t.Fatalf("legacy error: %v", err)
+		}
+		if !strings.Contains(out, "a.php <- caller.js:1 ajax") {
+			t.Errorf("expected caller match without panic:\n%s", out)
+		}
+	})
+
+	t.Run("multiple mentions on one line and redirect kind and comment rejects", func(t *testing.T) {
+		root := t.TempDir()
+		write := func(rel, body string) {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("m/a.php", "<?php ?>")
+		write("m/b.php", "<?php ?>")
+		write("m/c.asp", "' Response.Status = \"500\"\n<%-- response.sendError(500) --%>\n<!-- Response.Status = \"400\" -->\nResponse.Status = \"403\"\n")
+		write("m/page.html", `<form action="m/a.php"><a href="m/b.php">go</a></form>`+"\n"+`Response.Redirect("m/c.asp")`+"\n")
+
+		out, err := code(t, &Tool{Legacy: root}, "legacy", map[string]any{"path": "m", "rejects": true})
+		if err != nil {
+			t.Fatalf("legacy error: %v", err)
+		}
+		for _, want := range []string{
+			"a.php <- m/page.html:1 form",
+			"b.php <- m/page.html:1 link",
+			"c.asp <- m/page.html:2 redirect",
+			`4: Response.Status = "403"`,
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("lacks %q:\n%s", want, out)
+			}
+		}
+		for _, forbid := range []string{"1: ' Response.Status", "2: <%--", "3: <!--"} {
+			if strings.Contains(out, forbid) {
+				t.Errorf("commented reject should be skipped (%q):\n%s", forbid, out)
+			}
+		}
+	})
 }

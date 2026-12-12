@@ -2,6 +2,34 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.45 — 2026-12-11
+
+**`code legacy` supports `.asp`, `.aspx`, `.jsp` and `.cfm` endpoints (case-insensitive) and classifies callers as `form`, `link` or `ajax`.**
+
+- **Extensions and caller kind (`legacy.go`).** Recognizes `.php`, `.asp`, `.aspx`, `.jsp` and `.cfm` (any case) as legacy endpoints and scans them alongside `.js`, `.html` and `.htm` for callers, tagging each caller as `form` (`action=`), `link` (`href=`, `location`, `window.open`), `redirect` (`Response.Redirect`, `sendRedirect`, `header("Location: …")`) or `ajax` (default). `rejectsOf` also matches `Response.Status = "4xx/5xx"` and `response.sendError(4xx|5xx)` and skips ASP `'`, `<%--` and `<!--` comment lines.
+- **Output change (`legacy.go`, `main.go`, `docs/reference.md`).** The `code legacy` header now reads `N endpoint files` instead of `N PHP files`, and each caller entry includes its kind (`file:line form|link|redirect|ajax`). Output for `map`, `map_back`, `flows`, `contract` and `cases` is unchanged.
+- **Review fixes (`legacy.go`, `templates.go`, `py_back.go`, `laravel.go`).** Segment-based base-folder matching avoids UTF-8 byte-offset panics; `callerKind` inspects only text since the previous mention; `parseTagAttrs` treats `{{ }}`/`{!! !!}`/`{% %}` as opaque inside quotes and matches named routes before truncation; unclosed `<form` tags resume at the next `<form` within a 2 MiB scan budget and form bodies stop at the next `<form` or `</form>`; Django `name=` matches only top-level `path()` arguments; Laravel `routeNameAt` skips `;` inside closure parens/braces; named-route lookup prefers method+name before name-only fallback. Known limits: `Route::name()->group` prefixes, resource `->names()`, and duplicate Django names without `app_name` (first wins).
+- Checked: `TestLegacyListsEndpointsWithTheirCallersAndTables`, `TestLegacyBeyondPHPAndCallerKinds`, `TestTemplatesNamedRoutes`, `TestTemplatesParserLimits`, `go vet`, `gofmt`, `go test -race`.
+
+## 0.7.44 — 2026-12-11
+
+**Named routes resolved in server-rendered `<form>` templates.** `code map`, `contract` and `flows` now resolve named route expressions to their real backend URI in Blade (`{{ route('...') }}`), Django (`{% url '...' %}` with or without `app_name`) and ASP.NET Razor (`asp-controller`/`asp-action`, defaulting controller to `Views/<X>/` when omitted).
+
+- **Backend route names (`laravel.go`, `py_back.go`, `net_back.go`).** Added `name` to `backRoute` (never printed in `map_back` or other non-template outputs): Laravel reads `->name('...')` and `Route::resource`/`apiResource` action names; Django reads `name='...'` with `app_name:` prefix; ASP.NET indexes `Controller.Action` without the `Controller` suffix.
+- **Template resolution (`templates.go`).** `templatesStd.Modules` lazily indexes named routes from the detected backend under the same root and replaces matching form actions with the normalized URI; unmatched names keep the raw expression unchanged.
+- **Parser hardening (`templates.go`, `contract.go`).** Unclosed `<form` tags advance past the 4 KiB window and line numbers are counted incrementally so hostile inputs stay linear; `contract` caches parsed template forms per file; `formMethodOverride` strips `<!-- -->`, `{{-- --}}`, `{# #}` and `@* *@` comments; non-letter `method=` values become `?`; action whitespace collapses to one space and truncates on a UTF-8 rune boundary. Known limits: nested `<form>` tags and two forms on the same line are not handled separately.
+- Checked: `TestTemplatesNamedRoutes`, `TestTemplatesParserLimits`, `go vet`, `gofmt`, `go test -race`.
+
+## 0.7.43 — 2026-12-11
+
+**`templates` exact frontend adapter for server-rendered `<form>` templates (Blade, Django, ASP.NET Razor).** `code map`, `flows`, `cases` and `contract` now read HTML forms as frontend calls when `WEBSCOPE_FRONT` points to a Laravel, Django or ASP.NET project.
+
+- **Detection and selection (`stack.go`).** When `Detect(WEBSCOPE_FRONT)` finds `laravel-std`, `laravel-modules`, `django` or `aspnet`, the frontend side resolves to `templates` (`<marker> (server-rendered templates)`); `WEBSCOPE_STACK` accepts `templates` on the frontend side and lists it in invalid-value notes. When `WEBSCOPE_FRONT` is unset, the default frontend adapter is unchanged.
+- **Template form scanner (`templates.go`).** Scans `resources/views/**/*.blade.php`, `**/templates/**/*.html` and `Views/` / `Pages/**/*.cshtml` (skipping files over 1 MiB and capping unclosed forms at 64 KiB), groups screens and `<form>` calls by first subdirectory under the template root (`shared` at root), defaults missing `method` to `GET`, applies `@method(...)` and hidden `_method` overrides, unwraps `{{ url('...') }}`, uses `-` when `action` is missing and caps expressions at 80 bytes.
+- **Contract form fields (`contract.go`, `templates.go`).** `code contract` uses `templatesStd.Modules` when the frontend is `templates` and reads `name=` and Razor `asp-for=` fields from `<input>`, `<select>` and `<textarea>` (excluding `_token`, `_method`, `csrfmiddlewaretoken`, `__RequestVerificationToken` and unnamed submit/button inputs). Output for JS/TS frontends is unchanged.
+- **`flows` header filter (`flows.go`).** `code flows` now skips only `Backend of «` and `routes read from: ` header lines instead of dropping the first two lines unconditionally, so non-Laravel backends (Django, ASP.NET, Node, generic) no longer lose their first route.
+- Checked: `TestTemplatesFixtures`, `TestTemplatesFormEdges`, `TestTemplatesStackSelection`, `TestFlowsNonLaravelHeaderAndMissingFormLine`, `go vet`, `gofmt`, `go test -race`.
+
 ## 0.7.42 — 2026-12-11
 
 **`angular` exact frontend adapter for `map`, `flows`, `cases` and `contract`.** Angular projects no longer fall back to the generic estimate.

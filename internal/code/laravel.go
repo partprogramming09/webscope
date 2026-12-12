@@ -35,7 +35,7 @@ func (laravelModules) Routes(files []string, all fsx.Lines) []backRoute {
 }
 
 // backRoute is a route of the backend; action is "Class@method".
-type backRoute struct{ method, uri, action string }
+type backRoute struct{ method, uri, action, name string }
 
 // normalize is an address without `api/`, without `?`, without the outer `/` and with each parameter as `{}`.
 func normalize(uri string) string {
@@ -204,7 +204,7 @@ func fileRoutes(files []string, all fsx.Lines, pick func(string) bool, std bool)
 			if method == "" {
 				method = "__invoke"
 			}
-			add(m[0], backRoute{strings.ToUpper(kind), normalize(fullURI), cls + "@" + method})
+			add(m[0], backRoute{method: strings.ToUpper(kind), uri: normalize(fullURI), action: cls + "@" + method, name: routeNameAt(text, m[0])})
 		}
 		if std {
 			for _, m := range resourceCall.FindAllStringSubmatchIndex(text, -1) {
@@ -223,7 +223,7 @@ func fileRoutes(files []string, all fsx.Lines, pick func(string) bool, std bool)
 				if uri := strings.Trim(text[m[4]:m[5]], "/"); uri != "" {
 					parts = append(parts, uri)
 				}
-				add(m[0], backRoute{strings.ToUpper(text[m[2]:m[3]]), normalize(strings.Join(parts, "/")), controller + "@" + text[m[6]:m[7]]})
+				add(m[0], backRoute{method: strings.ToUpper(text[m[2]:m[3]]), uri: normalize(strings.Join(parts, "/")), action: controller + "@" + text[m[6]:m[7]], name: routeNameAt(text, m[0])})
 			}
 		}
 		slices.SortStableFunc(found, func(a, b foundRoute) int { return a.at - b.at })
@@ -251,13 +251,63 @@ func limited(statement, cls, uri string, table []struct{ name, verb, suffix stri
 			names[n[1]] = true
 		}
 	}
+	base := strings.ReplaceAll(strings.Trim(uri, "/"), "/", ".")
 	var out []backRoute
 	for _, r := range table {
 		if limit == nil || names[r.name] == (limit[1] == "only") {
-			out = append(out, backRoute{r.verb, normalize(uri + r.suffix), cls + "@" + r.name})
+			rName := ""
+			if base != "" {
+				rName = base + "." + r.name
+			}
+			out = append(out, backRoute{method: r.verb, uri: normalize(uri + r.suffix), action: cls + "@" + r.name, name: rName})
 		}
 	}
 	return out
+}
+
+var laravelRouteNameRe = regexp.MustCompile(`->\s*name\(\s*['"]([^'"]+)['"]\s*\)`)
+
+// routeNameAt reads ->name('...') in the same PHP route statement starting at pos, skipping semicolons inside parentheses or braces.
+func routeNameAt(text string, pos int) string {
+	end := min(len(text), pos+2048)
+	seg := text[pos:end]
+	pDepth, bDepth := 0, 0
+	for i := 0; i < len(seg); i++ {
+		switch seg[i] {
+		case '\'', '"':
+			q := seg[i]
+			for i++; i < len(seg); i++ {
+				if seg[i] == '\\' {
+					i++
+					continue
+				}
+				if seg[i] == q {
+					break
+				}
+			}
+		case '(':
+			pDepth++
+		case ')':
+			if pDepth > 0 {
+				pDepth--
+			}
+		case '{':
+			bDepth++
+		case '}':
+			if bDepth > 0 {
+				bDepth--
+			}
+		case ';':
+			if pDepth == 0 && bDepth == 0 {
+				seg = seg[:i]
+				i = len(seg)
+			}
+		}
+	}
+	if m := laravelRouteNameRe.FindStringSubmatch(seg); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // fileOf is the PHP file of the class `App\…\Name`, or "" if it does not exist, is not a plain file, is too big, is a .env, is under a folder

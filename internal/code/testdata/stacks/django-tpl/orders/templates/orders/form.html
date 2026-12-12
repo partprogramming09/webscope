@@ -1,0 +1,7 @@
+<form method="post" action="/orders/">
+  {% csrf_token %}
+  <input type="hidden" name="csrfmiddlewaretoken" value="xyz">
+  <input name="client_id" type="text">
+  <input name="total" type="number">
+  <input type="submit" value="Create">
+</form>

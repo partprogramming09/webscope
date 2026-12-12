@@ -267,7 +267,7 @@ func forced(env string) (back, front, bad string) {
 	if b == "laravel-modules" || b == "laravel-std" || b == "express" || b == "nest" || b == "django" || b == "fastapi" || b == "aspnet" || b == "spring" || b == "generic" {
 		back = b
 	}
-	if f == "vue-modules" || f == "vue-std" || f == "react" || f == "next" || f == "nuxt" || f == "angular" || f == "generic" {
+	if f == "vue-modules" || f == "vue-std" || f == "react" || f == "next" || f == "nuxt" || f == "angular" || f == "templates" || f == "generic" {
 		front = f
 	}
 	if back == "" || front == "" {
@@ -295,6 +295,9 @@ func resolve(root, force, native string, exact ...string) (adapter, by string) {
 		if slices.Contains(exact, "angular") && npmDeps(root)["@angular/core"] {
 			return "angular", "package.json @angular/core"
 		}
+		if slices.Contains(exact, "templates") && (f.Adapter == "laravel-std" || f.Adapter == "laravel-modules" || f.Adapter == "django" || f.Adapter == "aspnet") {
+			return "templates", f.By + " (server-rendered templates)"
+		}
 		// an exact adapter of the other side (a Node backend with react in its package.json): this side reads it as generic
 		return "generic", f.By + " (" + f.Label + ", no exact adapter on this side: generic)"
 	}
@@ -306,7 +309,7 @@ func (c *Tool) stack() Stack {
 	s := Stack{}
 	var b, f string
 	b, s.BackBy = resolve(c.Backend, fb, "laravel-modules", "laravel-std", "express", "nest", "django", "fastapi", "aspnet", "spring")
-	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std", "react", "next", "nuxt", "angular")
+	f, s.FrontBy = resolve(c.Front, ff, "vue-modules", "vue-std", "react", "next", "nuxt", "angular", "templates")
 	s.Back, s.Front = Backend(laravelModules{}), Frontend(vueModules{})
 	switch b {
 	case "generic":
@@ -339,9 +342,11 @@ func (c *Tool) stack() Stack {
 		s.Front = nuxtStd{}
 	case "angular":
 		s.Front = angularStd{}
+	case "templates":
+		s.Front = templatesStd{}
 	}
 	if bad != "" {
-		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|express|nest|django|fastapi|aspnet|spring|generic>/<vue-modules|vue-std|react|next|nuxt|angular|generic>: sides it does not name were detected"
+		s.Note = "WEBSCOPE_STACK " + echo(bad) + " is not <laravel-modules|laravel-std|express|nest|django|fastapi|aspnet|spring|generic>/<vue-modules|vue-std|react|next|nuxt|angular|templates|generic>: sides it does not name were detected"
 	}
 	return s
 }

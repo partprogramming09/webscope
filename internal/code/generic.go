@@ -78,7 +78,7 @@ func (genericBack) Routes(files []string, _ fsx.Lines) []backRoute {
 					}
 				}
 				uri := genericURI(prefix, m[2])
-				routes = append(routes, backRoute{verb, uri, fmt.Sprintf("%s:%d", f, n+1)})
+				routes = append(routes, backRoute{method: verb, uri: uri, action: fmt.Sprintf("%s:%d", f, n+1)})
 				break
 			}
 		}
