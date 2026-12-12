@@ -108,10 +108,23 @@ func pyDepNames(pyFile, raw string) map[string]bool {
 	return deps
 }
 
+// readManifest reads path only if it is a regular non-symlink file within fsx.MaxBytes.
+func readManifest(path string) ([]byte, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > fsx.MaxBytes {
+		return nil, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
 // npmDeps are the dependency names of the package.json of root, or nil: a file that is not JSON says nothing.
 func npmDeps(root string) map[string]bool {
-	raw, err := os.ReadFile(filepath.Join(root, "package.json"))
-	if err != nil {
+	raw, ok := readManifest(filepath.Join(root, "package.json"))
+	if !ok {
 		return nil
 	}
 	var p struct{ Dependencies, DevDependencies map[string]json.RawMessage }
@@ -160,7 +173,7 @@ func Detect(root string) Found {
 		return Found{"vue-std", "vue-std", "package.json vue (no src/modules)"}
 	}
 	for _, pyFile := range []string{"pyproject.toml", "requirements.txt"} {
-		if raw, err := os.ReadFile(filepath.Join(root, pyFile)); err == nil {
+		if raw, ok := readManifest(filepath.Join(root, pyFile)); ok {
 			pyDeps := pyDepNames(pyFile, string(raw))
 			for _, p := range pyMarkers {
 				if pyDeps[p] {
@@ -176,22 +189,28 @@ func Detect(root string) Found {
 		return Found{"django", "django", "manage.py"}
 	}
 	if csproj, _ := filepath.Glob(filepath.Join(root, "*.csproj")); len(csproj) > 0 {
+		anyReadable := false
 		for _, p := range csproj {
-			if raw, err := os.ReadFile(p); err == nil && isAspNetCsproj(string(raw)) {
-				return Found{"aspnet", "aspnet", "*.csproj"}
+			if raw, ok := readManifest(p); ok {
+				anyReadable = true
+				if isAspNetCsproj(string(raw)) {
+					return Found{"aspnet", "aspnet", "*.csproj"}
+				}
 			}
 		}
-		return Found{"generic", "dotnet", "*.csproj"}
+		if anyReadable {
+			return Found{"generic", "dotnet", "*.csproj"}
+		}
 	}
-	if has("pom.xml") {
-		if raw, err := os.ReadFile(filepath.Join(root, "pom.xml")); err == nil && isSpringXML(string(raw)) {
+	if raw, ok := readManifest(filepath.Join(root, "pom.xml")); ok {
+		if isSpringXML(string(raw)) {
 			return Found{"spring", "spring", "pom.xml"}
 		}
 		return Found{"generic", "spring", "pom.xml"}
 	}
 	for _, gf := range []string{"build.gradle", "build.gradle.kts"} {
-		if has(gf) {
-			if raw, err := os.ReadFile(filepath.Join(root, gf)); err == nil && isSpringGradle(string(raw)) {
+		if raw, ok := readManifest(filepath.Join(root, gf)); ok {
+			if isSpringGradle(string(raw)) {
 				return Found{"spring", "spring", gf}
 			}
 			return Found{"generic", "gradle", gf}

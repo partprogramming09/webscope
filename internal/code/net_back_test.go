@@ -135,6 +135,30 @@ func TestNetAndSpringEdgeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("manifest-symlink-and-oversized-ignored", func(t *testing.T) {
+		outside := t.TempDir()
+		realPom := filepath.Join(outside, "pom.xml")
+		if err := os.WriteFile(realPom, []byte(`<project>spring-boot-starter-web</project>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d := t.TempDir()
+		if err := os.Symlink(realPom, filepath.Join(d, "pom.xml")); err != nil {
+			t.Fatal(err)
+		}
+		if got := Detect(d); got.Adapter != "" {
+			t.Errorf("symlink pom.xml: got %+v, want empty Found", got)
+		}
+
+		dBig := t.TempDir()
+		bigPom := "<project>spring-boot-starter-web" + strings.Repeat(" ", fsx.MaxBytes+100) + "</project>"
+		if err := os.WriteFile(filepath.Join(dBig, "pom.xml"), []byte(bigPom), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := Detect(dBig); got.Adapter != "" {
+			t.Errorf("oversized pom.xml: got %+v, want empty Found", got)
+		}
+	})
+
 	t.Run("oversized-file-skipped", func(t *testing.T) {
 		d := t.TempDir()
 		big := strings.Repeat("// pad\n", fsx.MaxBytes/7+100) + "\napp.MapGet(\"/big\", H);\n"
