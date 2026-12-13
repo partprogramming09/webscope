@@ -18,6 +18,6 @@ webscope is an MCP server (Go, stdio) with four tools for testing a web applicat
 ## Changing the code
 
 - `main.go` only registers the tools; the rest is in `internal/`. Tests sit next to their code.
-- At most 4 tools and a `tools/list` of 2500 bytes or less (the test in `conformance_test.go` uses 1800); every version measures it again.
+- At most 4 tools and a `tools/list` of 2500 bytes or less (the tests in `conformance_test.go` and `main_test.go` use 2300); every version measures it again.
 - Each version is one commit: the code, `version` in `main.go`, the same version in `.claude-plugin/plugin.json` (a test compares them), the status line of the roadmap and an entry in `CHANGELOG.md`.
 - `docs/` holds the guides, the ADRs and the research; `CLAUDE.md` has the architecture.

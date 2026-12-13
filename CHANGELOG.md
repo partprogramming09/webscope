@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.49 — 2026-12-12
+
+**The tool descriptions say what each tool is for, when another one fits, and what it can change.**
+
+- **Descriptions (`main.go`).** `query` names the statements it takes, that it never writes, the TSV format and its row cap; `page` says it returns text or JavaScript for `javascript_tool`, to call `page(help)` first, and that data changes only through the screen on `ZZ_` rows; `code` lists its actions, says it is read-only and never shows row values, and points to `code(help)`; `check` explains `sent`, `table`, `where`, `map` and `after`. Seen: directories such as Glama grade descriptions on purpose, usage guidance, side effects and parameters, and the old ones were one line each. Names, schemas and annotations are unchanged.
+- **Budget.** `tools/list` grows from 1584 to 2242 bytes (envelope of revision 2026-07-28 included); the budget in `conformance_test.go` and `main_test.go` moves from 1800 to 2300, under the 2500 of `AGENTS.md`.
+- **`glama.json`** names the maintainer, the only field of `https://glama.ai/mcp/schemas/server.json`.
+- **README (both languages).** A section «Using webscope with agents» with the cost rules of `docs/module-testing.md`.
+- Checked: `go vet ./... && go test -race -count=1 ./...`. Not checked: the score Glama gives after the change.
+
 ## 0.7.48 — 2026-12-11
 
 **`code doctor` says which tenancy it sees, and the docs describe the three forms.**

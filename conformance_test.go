@@ -21,7 +21,7 @@ import (
 const (
 	// Cut point for instructions and an upfront tool description: https://code.claude.com/docs/en/mcp (read 2026-11-12).
 	claudeCodeDescriptionLimit = 4096
-	toolsListBudget            = 1800
+	toolsListBudget            = 2300
 	// Request keys of revision 2026-07-28: https://modelcontextprotocol.io/specification/2026-07-28/changelog (read 2026-11-12).
 	metaVersion      = "io.modelcontextprotocol/protocolVersion"
 	metaCapabilities = "io.modelcontextprotocol/clientCapabilities"

@@ -124,8 +124,8 @@ func TestTheToolOffersTheTenantArgumentAndStaysSmall(t *testing.T) {
 	if !strings.Contains(string(raw), `"code"`) {
 		t.Errorf("the code tool is not listed: %s", raw)
 	}
-	if len(raw) > 1800 {
-		t.Errorf("tools/list is %d bytes, the budget for this version is 1800", len(raw))
+	if len(raw) > 2300 {
+		t.Errorf("tools/list is %d bytes, the budget for this version is 2300", len(raw))
 	}
 }
 
