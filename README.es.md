@@ -83,11 +83,22 @@ Para empezar solo hace falta `WEBSCOPE_DB_URL` (`query`); cada una de las otras 
 
 Reconecta con `/mcp` (el cliente conectado sigue hablando con el proceso viejo) y pide al agente `query` con `SELECT 1` y `page(help)`.
 
+## Usar webscope con agentes
+
+La descripción de cada herramienta dice para qué sirve, cuándo conviene otra y qué puede cambiar; el detalle de cada acción sale de `page(help)` y `code(help)`. Sigue el orden de la sesión típica de arriba. Lo que cuesta una sesión es el contexto que el agente relee en cada llamada, no lo que devuelve una herramienta, así que:
+
+- lee una pantalla como texto con `page(state)`, nunca con capturas;
+- llena un formulario entero en una llamada (`fill` con varios campos) y manda un `check` por petición;
+- con datos de clientes, pide el esquema y conteos, no filas;
+- empieza una sesión nueva cuando el contexto pase de unos 500 k tokens.
+
+Las reglas completas están en [docs/module-testing.md](docs/module-testing.md#cost).
+
 ## Qué garantiza
 
 - **Nunca escribe en la base.** `query` es de solo lectura dos veces (una comprobación de la sentencia y una sesión de solo lectura); `check`, `code` y `snap` solo leen.
 - **Las escrituras pasan solo por la pantalla**, con tu aprobación, en filas con el prefijo `ZZ_`. La limpieza también se hace por la pantalla.
-- **Las respuestas son pequeñas y dicen lo que dejaron fuera**: 50 filas (como mucho 500), 200 caracteres por celda, 8000 bytes por respuesta. La lista de herramientas que carga el agente se mantiene por debajo de 1800 bytes (lo comprueba un test).
+- **Las respuestas son pequeñas y dicen lo que dejaron fuera**: 50 filas (como mucho 500), 200 caracteres por celda, 8000 bytes por respuesta. La lista de herramientas que carga el agente se mantiene por debajo de 2300 bytes (lo comprueba un test).
 - **`page` es local**: un servidor en `127.0.0.1` con puerto y token aleatorios, que solo responde al origen de tu aplicación.
 - **Sin adivinar**: `check` recibe de ti qué campo va en qué columna, y toda respuesta de `code` que sale de buscar texto dice que es una estimación.
 - Con datos de clientes, pide el esquema y conteos, no filas.

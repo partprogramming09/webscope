@@ -85,11 +85,22 @@ Multi-tenant apps: `tenant` on `query`, `check` and `code` reaches a tenant's da
 
 Reconnect with `/mcp` (a connected client keeps talking to the old process), then ask the agent for `query` with `SELECT 1` and for `page(help)`.
 
+## Using webscope with agents
+
+Each tool's description says what it is for, when another tool fits better, and what it can change; the details of every action come from `page(help)` and `code(help)`. Follow the order of the typical session above. What a session costs is the context the agent re-reads on every call, not what a tool returns, so:
+
+- read a screen as text with `page(state)`, never with screenshots;
+- fill a whole form in one call (`fill` with several fields) and send one `check` per request;
+- with customer data, ask for the schema and counts, not rows;
+- start a new session when the context passes about 500 k tokens.
+
+The full rules are in [docs/module-testing.md](docs/module-testing.md#cost).
+
 ## What it guarantees
 
 - **It never writes to the database.** `query` is read-only twice (a statement check, and a read-only session); `check`, `code` and `snap` only read. SQL Server has no read-only session, so there the second layer is the login: give the URL a login with only `db_datareader` (`doctor` warns when it can write).
 - **Writes happen only through the screen**, with your approval, on rows prefixed `ZZ_`. Cleaning up is done through the screen too.
-- **Answers are small and say what they left out**: 50 rows (at most 500), 200 characters per cell, 8000 bytes per answer. The list of tools the agent has to load stays under 1800 bytes (a test checks it).
+- **Answers are small and say what they left out**: 50 rows (at most 500), 200 characters per cell, 8000 bytes per answer. The list of tools the agent has to load stays under 2300 bytes (a test checks it).
 - **`page` is local**: a server on `127.0.0.1` with a random port and token, which answers only the origin of your app.
 - **No guessing**: `check` takes the field-to-column map from you, and every answer of `code` that comes from searching text says it is an estimate.
 - With customer data, ask for the schema and for counts, not for rows.
