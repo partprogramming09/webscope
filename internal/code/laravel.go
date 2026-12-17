@@ -399,11 +399,20 @@ func fitLines(out []string, budget int) []string {
 	return append(kept, fmt.Sprintf("(… %d more services and models not shown: narrow the query)", dropped))
 }
 
-var requestLine = regexp.MustCompile(`(?i)^(?:(get|post|put|patch|delete)\s+)?(?:https?://[^/\s]+)?/api/([^?#\s]*)`)
+var (
+	requestLine = regexp.MustCompile(`(?i)^(?:(get|post|put|patch|delete)\s+)?(?:https?://[^/\s]+)?/api/([^?#\s]*)`)
+	// webLine is a request outside /api/ (routes/web.php, or a backend with no /api/ prefix): the method is required, so a plain "/orders" stays a
+	// search by words.
+	webLine = regexp.MustCompile(`(?i)^(get|post|put|patch|delete)\s+(?:https?://[^/\s]+)?/([^?#\s]+)`)
+)
 
-// requestPath is the API address and method of a captured request ("GET http://host/api/quotes?page=2" gives "quotes", "GET"); any other query is returned as it came, with no method.
+// requestPath is the address and method of a captured request ("GET http://host/api/quotes?page=2" gives "quotes", "GET"; "GET /orders/7" gives
+// "orders/7", "GET"); any other query is returned as it came, with no method.
 func requestPath(q string) (path, method string, captured bool) {
 	if m := requestLine.FindStringSubmatch(strings.TrimSpace(q)); m != nil {
+		return m[2], strings.ToUpper(m[1]), true
+	}
+	if m := webLine.FindStringSubmatch(strings.TrimSpace(q)); m != nil {
 		return m[2], strings.ToUpper(m[1]), true
 	}
 	return q, "", false

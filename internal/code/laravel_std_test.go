@@ -118,3 +118,25 @@ func TestAdapterLaravelStdNamedMethodRoute(t *testing.T) {
 		t.Fatal("a controller-group route with ->name() is not read")
 	}
 }
+
+func TestMapBackReadsAMethodAndAPathOutsideAPI(t *testing.T) {
+	cases := []struct {
+		stack, query, want, not string
+	}{
+		{"laravel-std", "GET /orders", "api GET orders -> OrderController@index", "api POST orders"},
+		{"laravel-std", "get http://localhost:8000/orders?page=2", "api GET orders -> OrderController@index", "api POST orders"},
+		{"laravel-std", "GET /orders/", "api GET orders -> OrderController@index", "api POST orders"},
+		{"laravel-std", "GET /", "no module or route contains «GET /»", "api "},
+		{"dotnet", "GET /health", "api ANY health -> ", "no route matches"},
+	}
+	for _, c := range cases {
+		tool := &Tool{Src: &db.Source{}, Backend: filepath.Join("testdata", "stacks", c.stack)}
+		out, err := code(t, tool, "map_back", map[string]any{"query": c.query})
+		if err != nil {
+			t.Fatalf("%s %q: %v", c.stack, c.query, err)
+		}
+		if !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
+			t.Errorf("%s %q: want %q and not %q:\n%s", c.stack, c.query, c.want, c.not, out)
+		}
+	}
+}

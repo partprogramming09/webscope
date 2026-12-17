@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.52 — 2026-12-17
+
+**`code map_back` reads a request outside `/api/`, such as `GET /orders/7`.**
+
+- **`METHOD /path` with no `/api/` (`laravel.go`, used by every backend adapter).** Seen on a real standard Laravel project: a route of `routes/web.php` with an invokable controller was found by its words but not by `GET /its/path`, which answered «no module or route contains». Only an address with `/api/` was read as a request. Now a method followed by a non-empty path (with or without host and query string) is read as a request too, and the answer keeps the routes that request fits, as with `/api/`. The same happened in the other adapters: `GET /health` against an ASP.NET route with no `/api/` answered «no route matches» and now gives the route.
+- **What a client may notice.** A query such as `GET /orders` used to be searched as text and usually found nothing; now it gives the routes it fits, and the first line echoes the path without the method, as it already did for `/api/`. A path with no method (`/orders`) and `GET /` are still searches by words. The `/api/` prefix is not kept in a route's address, so in laravel-std `GET /orders` also fits a `GET orders` of `routes/api.php`.
+- **Checked:** a new table test (laravel-std: `GET /orders`, `get http://host/orders?page=2`, `GET /orders/`, `GET /`; aspnet: `GET /health`); every route of every fixture in `testdata/stacks` asked as `METHOD /path` is found except the two whose method is `ANY`, which a `GET` does reach; on the real project, 7 of its 9 routes are found by `METHOD /path` (6 before). Not checked: the two routes that are left are closures (`function () {…}`), which `map_back` does not read as routes.
+
 ## 0.7.51 — 2026-12-17
 
 **No answer of `code` goes over 8000 bytes, and `code legacy` no longer fails when the comparison fills the answer.**
