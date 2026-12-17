@@ -2,6 +2,32 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.54 — 2026-12-17
+
+**`code map` keeps the whole address of a call built with `+`, such as `'orders/' + id + '/items'`.**
+
+- **A quoted URL followed by `+` (`vue.go`).** Seen on a real Vue project: `flows` said «api without a route in the backend» for a call written like `'search/orders-kind/' + kind + '/' + id`, whose route `search/orders-kind/{kind}/{id}` exists. Only the first quoted piece was read, so the address stopped at its first parameter. Now each following `+ 'text'` or `+ name` (also `order.id` and `ids[0]`) is added, a name as `${name}`, up to the first piece that is neither: a function call (`+ encodeURIComponent(id)`), a parenthesis or a number. A name glued to a word (`'/orders' + qs`) is a query string, not a part, so it ends the address; a sum followed by `?` is the condition of a ternary and leaves the URL as it was. The same reading now runs in every front adapter (`map` of a Vue without `src/modules`, React, Angular, the generic one), and after a URL in backticks too.
+- **What a client may notice.** `map` prints those addresses whole: `api GET orders/${id}` where it printed `api GET orders/`. `map_back`, `contract`, `flows` and `cases` match them against the route with the same number of parts, so a call that used to fall on several shorter routes (`GET`, `PUT` and `DELETE orders/{}`) now falls on its own (`PUT orders/{}/close`).
+- **Review fixes to 0.7.52 and 0.7.53 (`laravel.go`).** `GET /api` (with no path after it) was read as a route named `api`; it is a search by words again, as before 0.7.52. `Route::match('patch', …)`, with one verb as a text, is read like the list form.
+- **Docs.** `docs/reference.md` lists two known limits seen on real projects: a Laravel route whose action is a closure is not read, nor a `Route::match` inside `Route::controller(…)->group`, nor a call whose URL starts with a function call.
+- **Checked:** a table test of the pieces read and where the reading stops (glued name, number, call, ternary), a `scanCalls` row for the other adapters, a fixture `Route::match('patch', …)`, a `GET http://host/api` row, and a `map_back` test with a route of two parameters, red before the change; on the real project the false «without a route» is gone and three sampled modules print the same calls with their whole address, no answer cut; `flows` over the 91 modules of that front, against 0.7.53, says «without a route» 40 times instead of 47, more in no module, and cuts no new answer. Not checked: a URL that starts with a function call, which is still not read as a call (5 of 8 calls in one sampled module).
+
+## 0.7.53 — 2026-12-17
+
+**`code` reads `Route::match([...], …)` in Laravel: one route per verb.**
+
+- **`Route::match` (`laravel.go`, both Laravel adapters).** Seen on a real project with `app/Modules`: the adapter read 1068 of the 1072 routes its `Routes/*.php` files declare; the 4 left out were two `Route::match(['put', 'post'], …)`. Now each verb of the list is a route, with the prefix of its group and the controller method, like `Route::put`.
+- **What a client may notice.** `map_back` shows those endpoints, and `contract`, `flows` and `cases` read the same routes; before they said nothing of them.
+- **Checked:** the laravel-std fixture has a `Route::match` and the route test asks for its two routes; on the real project the adapter reads 1072 of 1072 (the count of `rg` by the rule of the plan), and `map_back` finds the four `PUT`/`POST` routes asked as `METHOD /api/path`. Not checked: a `Route::match` with a closure, which is not read (as with the other closures).
+
+## 0.7.52 — 2026-12-17
+
+**`code map_back` reads a request outside `/api/`, such as `GET /orders/7`.**
+
+- **`METHOD /path` with no `/api/` (`laravel.go`, used by every backend adapter).** Seen on a real standard Laravel project: a route of `routes/web.php` with an invokable controller was found by its words but not by `GET /its/path`, which answered «no module or route contains». Only an address with `/api/` was read as a request. Now a method followed by a non-empty path (with or without host and query string) is read as a request too, and the answer keeps the routes that request fits, as with `/api/`. The same happened in the other adapters: `GET /health` against an ASP.NET route with no `/api/` answered «no route matches» and now gives the route.
+- **What a client may notice.** A query such as `GET /orders` used to be searched as text and usually found nothing; now it gives the routes it fits, and the first line echoes the path without the method, as it already did for `/api/`. A path with no method (`/orders`) and `GET /` are still searches by words. The `/api/` prefix is not kept in a route's address, so in laravel-std `GET /orders` also fits a `GET orders` of `routes/api.php`.
+- **Checked:** a new table test (laravel-std: `GET /orders`, `get http://host/orders?page=2`, `GET /orders/`, `GET /`; aspnet: `GET /health`); every route of every fixture in `testdata/stacks` asked as `METHOD /path` is found except the two whose method is `ANY`, which a `GET` does reach; on the real project, 7 of its 9 routes are found by `METHOD /path` (6 before). Not checked: the two routes that are left are closures (`function () {…}`), which `map_back` does not read as routes.
+
 ## 0.7.51 — 2026-12-17
 
 **No answer of `code` goes over 8000 bytes, and `code legacy` no longer fails when the comparison fills the answer.**

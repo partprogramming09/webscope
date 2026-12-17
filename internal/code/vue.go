@@ -27,6 +27,9 @@ var (
 	i18nRe     = regexp.MustCompile(`\$?\bt\(\s*['"]([^'"]+)`)
 )
 
+// urlPart is one more piece of a URL built with +: a quoted literal, or a name (`id`, `order.id`, `ids[0]`) that becomes a ${parameter}.
+var urlPart = regexp.MustCompile(`^\s*\+\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\[[^\]\n]*\])?))`)
+
 // vueModules is the exact frontend adapter: src/modules with Routes.ts files.
 type vueModules struct{}
 
@@ -121,10 +124,38 @@ func indexModules(base string) (map[string]*frontModule, []string, error) {
 					url = text[h[g]:h[g+1]]
 				}
 			}
+			url = urlTail(url, text[h[1]:]) // a quoted URL may go on with + ('orders/' + id + '/items')
 			m.calls = append(m.calls, fmt.Sprintf("%s %s  %s:%d", strings.ToUpper(text[h[2]:h[3]]), url, rel, lineAt(text, h[0])))
 		}
 	}
 	return mods, names, nil
+}
+
+// urlTail adds to a quoted URL what follows it as `+ piece + piece`, each name as ${name}. It stops at the first piece it cannot read (a call, a
+// number, a name glued to a word, which is a query string rather than a part); a ternary after the sum leaves the URL as it was, since the sum is
+// only its condition.
+func urlTail(url, rest string) string {
+	out := url
+	for n := 0; n < 20; n++ { // 20 pieces: a URL longer than that is not an address
+		m := urlPart.FindStringSubmatch(rest)
+		if m == nil {
+			break
+		}
+		rest = rest[len(m[0]):]
+		next := strings.TrimSpace(rest)
+		if strings.HasPrefix(next, "?") && !strings.HasPrefix(next, "?.") && !strings.HasPrefix(next, "??") {
+			return url
+		}
+		if m[3] == "" {
+			out += m[1] + m[2]
+			continue
+		}
+		if strings.HasPrefix(next, "(") || !strings.HasSuffix(out, "/") && !strings.HasSuffix(out, "=") {
+			break
+		}
+		out += "${" + m[3] + "}"
+	}
+	return out
 }
 
 func slicesContains(s []string, v string) bool {

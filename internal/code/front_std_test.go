@@ -32,6 +32,7 @@ func TestFrontCalls(t *testing.T) {
 		{"ky", "ky.get('/api/orders/1')\nky.post('/api/orders', {json: {}})\n", []string{"GET /api/orders/1", "POST /api/orders"}},
 		{"ky.create with prefixUrl", "const api = ky.create({ prefixUrl: '/api/v1' })\napi.get('orders')\n", []string{"GET /api/v1/orders"}},
 		{"ky.extend with prefixUrl", "const api = ky.extend({ prefixUrl: '/api' })\napi.delete('orders/1')\n", []string{"DELETE /api/orders/1"}},
+		{"a URL built with +", "axios.put('orders/' + id + '/close')\nhttp.get(`orders/${id}` + '/items')\n", []string{"PUT orders/${id}/close", "GET orders/${id}/items"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -601,3 +601,37 @@ func TestMapBackReadsARequestAsPageCapturesIt(t *testing.T) {
 		}
 	}
 }
+
+func TestMapBackFollowsAURLBuiltWithPlusPastItsFirstParameter(t *testing.T) {
+	c := contractSetup(t, orderRules, "  name: string;", true)
+	writeTree(t, c.Backend, map[string]string{"app/Modules/Sales/Orders/Routes/api.php": "<?php\nuse App\\Modules\\Sales\\Orders\\Controllers\\OrderController;\nRoute::get('search/orders-kind/{kind}/{id}', [OrderController::class, 'store']);\n"})
+	writeTree(t, c.Front, map[string]string{"src/modules/sales/orders/composables/useOrders.ts": "export function useOrders() {\n  async function find(kind: string, id: number) {\n    return axios.get('search/orders-kind/' + kind + '/' + id, { params: { a: 1 } })\n  }\n}\n"})
+	out, err := code(t, c, "map_back", map[string]any{"query": "sales/orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "without a route") || !strings.Contains(out, "api GET search/orders-kind/{}/{} -> OrderController@store") || !strings.Contains(out, "<- ") {
+		t.Fatalf("the second parameter of the URL is lost:\n%s", out)
+	}
+}
+
+func TestURLTailReadsThePiecesAfterAQuotedURL(t *testing.T) {
+	cases := []struct{ url, rest, want string }{
+		{"search/kind/", " + kind + '/' + id, { params })", "search/kind/${kind}/${id}"},
+		{"orders/", "+order.id+'/items')", "orders/${order.id}/items"},
+		{"orders", ` + "?page=" + page)`, "orders?page=${page}"},
+		{"orders/", " + ids[0])", "orders/${ids[0]}"},
+		{"orders/", " + (a ? 'x' : 'y'))", "orders/"},
+		{"orders", ", payload)", "orders"},
+		{"orders/", " + encodeURIComponent(id) + '/items')", "orders/"},
+		{"orders/", " + id + '/' + slug.trim())", "orders/${id}/"},
+		{"/orders", " + qs)", "/orders"},                // a name glued to a word is a query string, not a part
+		{"version/", " + 2 + '/items')", "version/"},    // a number is not a parameter
+		{"orders/", " + isNew ? 'a' : 'b')", "orders/"}, // the ternary takes the whole sum
+	}
+	for _, c := range cases {
+		if got := urlTail(c.url, c.rest); got != c.want {
+			t.Errorf("urlTail(%q, %q) = %q, want %q", c.url, c.rest, got, c.want)
+		}
+	}
+}
