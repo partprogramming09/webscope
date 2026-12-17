@@ -2,6 +2,24 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.51 — 2026-12-17
+
+**No answer of `code` goes over 8000 bytes, and `code legacy` no longer fails when the comparison fills the answer.**
+
+- **The line that tells of a cut counts too (`vue.go`, `flows.go`, `code.go`).** Seen: `fields`, `flows` and `snap_diff` answered 8022 to 8040 bytes, because the text was cut at 8000 and the notice was added after. Each cut now leaves room for its notice, and `Handle` checks the whole answer once more, with the tenant line included. A long error is cut before its `Next:`, never after.
+- **`code legacy {module}` (`legacy.go`).** Seen in the test: when the table comparison took more than the whole answer, the room left for the endpoints was negative and the call ended in `Failed: internal error (slice bounds out of range)`, with no data. Now the comparison comes first while it fits whole; when it does not, its end is cut and the endpoints keep 2000 bytes.
+- **«only in legacy and named elsewhere in the backend» stops at 60 names**, as `docs/reference.md` already said; it had no limit.
+- **What a client may notice.** A cut answer shows one or two lines less than before. New text: `(cut at 8000 bytes: the end did not fit, narrow the call)`; `snap_diff` and `rows` no longer say «ask for a narrower module», which they do not take. When not even one line of a part fits, the notice counts all its lines (it said one less) and has no empty line before it.
+- Checked: `TestNoAnswerGoesOverTheCapAndACutSaysSo`, through `Handle`, on `fields`, `rows`, `snap_diff`, `map`, `map_back`, `flows`, `cases` and `legacy`; it failed before the change, and it fails again without the last check in `Handle`, without the room for the notice in `map`, or without the endpoints' 2000 bytes. The older tests that allowed 200 or 300 bytes more now allow none. Not checked: a real legacy folder, and `fields` with the only tenant on MySQL, where the room for the tenant line was only measured on SQLite. Not changed: `query` and `page`, which still add their notice after the limit.
+
+## 0.7.50 — 2026-12-17
+
+**The time limit of the template parser test no longer fails on a slow CI runner.**
+
+- **`TestTemplatesParserLimits` (`templates_test.go`).** Seen: the macOS job failed with the parser taking 207.95 ms against a fixed limit of 200 ms. The two inputs are now three times larger and the limit is 3 s: the real parser takes at most 0.21 s with `-race`, and a parser broken on purpose (no scan budget, line numbers counted from the top) takes from 5.9 s to 26.9 s. Only a test changes; no tool prints anything different.
+- **`docs/reference.md`.** Its variables and actions were compared with the code: `WEBSCOPE_UPLOADS`, `code rows` and `code leftovers` were missing and are now described. The "last reviewed" line said 0.7.19.
+- Checked: the test against the real and the broken parser, with and without `-race`.
+
 ## 0.7.49 — 2026-12-12
 
 **The tool descriptions say what each tool is for, when another one fits, and what it can change.**

@@ -254,7 +254,7 @@ func (c *Tool) rows(ctx context.Context, args map[string]any) (string, error) {
 			out = append(out, l)
 		}
 	}
-	return capOut(strings.Join(out, "\n")), nil
+	return capOutHint(strings.Join(out, "\n"), "what did not fit is left out"), nil
 }
 
 // maxChildRows is how many child rows of each side rows reads to compare their columns.

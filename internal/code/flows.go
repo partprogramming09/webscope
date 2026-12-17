@@ -40,16 +40,20 @@ func (c *Tool) flowParts(args map[string]any) (screens, endpoints string, found 
 	return viewsFirst(body), strings.Join(keep, "\n"), true, nil
 }
 
-// cutLines keeps the lines of s that fit in n bytes and says how many were left out.
+// cutLines keeps the lines of s that fit in n bytes with the line that says how many were left out; that line stays even when n has no room for it.
 func cutLines(s string, n int, what string) string {
 	if len(s) <= n {
 		return s
 	}
-	cut := strings.LastIndex(s[:n], "\n")
-	if cut < 0 {
-		cut = 0
+	note := func(left int) string {
+		return fmt.Sprintf("(… %d more lines of %s not shown: cut at %d bytes)", left, what, n)
 	}
-	return s[:cut] + fmt.Sprintf("\n(… %d more lines of %s not shown: cut at %d bytes)", strings.Count(s[cut:], "\n"), what, n)
+	all := strings.Count(s, "\n") + 1
+	cut := strings.LastIndex(s[:max(0, n-len(note(all))-1)], "\n")
+	if cut < 0 {
+		return note(all)
+	}
+	return s[:cut] + "\n" + note(strings.Count(s[cut:], "\n"))
 }
 
 // flows is the evidence for the user stories of a front module in one answer; the screens and the endpoints each keep their share of the room.

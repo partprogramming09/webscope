@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/partprogramming09/webscope/internal/input"
 )
 
 // legacySetup is a small legacy PHP tree: endpoints under a module folder called by jQuery from another folder, and the traps: a .env, a node_modules and a link out of the root.
@@ -211,7 +213,7 @@ func TestLegacyKeepsTheComparisonWhenThereAreManyEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) > 8200 || !strings.Contains(out, "only in legacy and not named in the backend: ") || !strings.Contains(out, "(+") || !strings.Contains(out, "more lines of endpoints not shown") {
+	if len(out) > input.MaxAnswer || !strings.Contains(out, "only in legacy and not named in the backend: ") || !strings.Contains(out, "(+") || !strings.Contains(out, "more lines of endpoints not shown") {
 		t.Errorf("%d bytes: the comparison must survive and the cut must be said:\n...%s", len(out), out[max(0, len(out)-300):])
 	}
 	if strings.Count(out, "no caller found") != 1 || strings.Contains(out, "number_399") {

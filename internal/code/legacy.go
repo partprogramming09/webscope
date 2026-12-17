@@ -286,9 +286,15 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 		tail = append(tail, c.againstNew(module, legacyTables, written))
 	}
 	room := input.MaxAnswer - len(strings.Join(out, "\n")) - len(strings.Join(tail, "\n")) - 80
+	if room < 0 { // the comparison comes first while it fits whole; one that does not fit is cut anyway, so the endpoints keep a share
+		room = minLegacyRoom
+	}
 	out = append(out, cutLines(strings.Join(lines, "\n"), room, "endpoints"))
 	return strings.Join(append(out, tail...), "\n"), nil
 }
+
+// minLegacyRoom is the share of a legacy answer, in bytes, that the endpoints keep when the rest does not fit.
+const minLegacyRoom = 2000
 
 // againstNew compares the tables of the legacy with the tables the models of the new module name, and the columns the legacy writes on the shared ones.
 func (c *Tool) againstNew(module string, legacy map[string]bool, written map[string][]string) string {
@@ -333,7 +339,7 @@ func (c *Tool) againstNew(module string, legacy map[string]bool, written map[str
 				named = append(named, fmt.Sprintf("%s (%d %s)", t, n, map[bool]string{true: "file", false: "files"}[n == 1]))
 			}
 		}
-		left = "\nonly in legacy and named elsewhere in the backend: " + firstNonEmpty(strings.Join(named, ", "), "-") +
+		left = "\nonly in legacy and named elsewhere in the backend: " + list(named) +
 			"\nonly in legacy and not named in the backend: " + list(none)
 	}
 	out := head + left + "\nonly in new: " + list(onlyN) + "\nboth: " + list(both)
