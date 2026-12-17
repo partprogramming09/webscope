@@ -136,7 +136,7 @@ func slicesContains(s []string, v string) bool {
 	return false
 }
 
-// capOut cuts an answer at input.MaxAnswer, on a line, and says so.
+// capOut cuts an answer on a line so that it fits input.MaxAnswer with the line that says so.
 func capOut(s string) string { return capOutHint(s, "ask for a narrower module") }
 
 // capOutHint is capOut with the hint the cut line gives.
@@ -144,12 +144,14 @@ func capOutHint(s, hint string) string {
 	if len(s) <= input.MaxAnswer {
 		return s
 	}
-	cut := strings.LastIndex(s[:input.MaxAnswer], "\n")
-	if cut < 0 { // no line break in the first input.MaxAnswer: cut at a character
-		for cut = input.MaxAnswer; cut > 0 && !utf8.RuneStart(s[cut]); cut-- {
+	note := fmt.Sprintf("\n(cut at %d bytes: %s)", input.MaxAnswer, hint)
+	room := input.MaxAnswer - len(note)
+	cut := strings.LastIndex(s[:room], "\n")
+	if cut < 0 { // no line break in the room: cut at a character
+		for cut = room; cut > 0 && !utf8.RuneStart(s[cut]); cut-- {
 		}
 	}
-	return s[:cut] + fmt.Sprintf("\n(cut at %d bytes: %s)", input.MaxAnswer, hint)
+	return s[:cut] + note
 }
 
 // mapFront is map: the routes, calls, composables and stores of the modules whose name contains module; with walkthrough, what can be clicked.

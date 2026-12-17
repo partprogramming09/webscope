@@ -172,7 +172,7 @@ func TestMapBackKeepsTheTablesWhenThereAreMoreEndpointsThanFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) > input.MaxAnswer+200 || !strings.Contains(out, "model app/Modules/Crm/Quotes/Models/Quote.php -> table app_cotizaciones") || !strings.Contains(out, "more endpoints") {
+	if len(out) > input.MaxAnswer || !strings.Contains(out, "model app/Modules/Crm/Quotes/Models/Quote.php -> table app_cotizaciones") || !strings.Contains(out, "more endpoints") {
 		t.Errorf("%d bytes: the model and its table must survive and the cut must be said:\n...%s", len(out), out[max(0, len(out)-400):])
 	}
 	if !strings.Contains(out, "api GET quotes -> QuoteController@index") {
@@ -188,10 +188,10 @@ func TestMapBackNeverReadsAModelThroughALinkedFolderNorPanicsOnALongQuery(t *tes
 	}
 	long := strings.TrimSpace(strings.Repeat("quotes ", 1500))
 	out, err = code(t, c, "map_back", map[string]any{"query": long})
-	if err != nil || len(out) > input.MaxAnswer+300 {
+	if err != nil || len(out) > input.MaxAnswer {
 		t.Errorf("a query of %d bytes: %d bytes back, %v", len(long), len(out), err)
 	}
-	if out, err = code(t, c, "map", map[string]any{"module": long}); err != nil || len(out) > input.MaxAnswer+300 {
+	if out, err = code(t, c, "map", map[string]any{"module": long}); err != nil || len(out) > input.MaxAnswer {
 		t.Errorf("map with a long module: %d bytes back, %v", len(out), err)
 	}
 }
@@ -380,7 +380,7 @@ func TestFlowsKeepsTheTablesAndShortensTheEndpointLinesWhenThereAreManyEndpoints
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) > input.MaxAnswer+200 || !strings.Contains(out, "-> table app_cotizaciones") {
+	if len(out) > input.MaxAnswer || !strings.Contains(out, "-> table app_cotizaciones") {
 		t.Errorf("%d bytes: the table must survive a long endpoint list", len(out))
 	}
 	if strings.Contains(out, "app/Modules/Crm/Quotes/Controllers/QuoteController.php") && strings.Contains(out, "api GET quotes -> QuoteController@index  app/") {
@@ -519,7 +519,7 @@ func TestMapBackKeepsRoomForEndpointsWhenTheServicesAndModelsAreMany(t *testing.
 	if !strings.Contains(out, "\nservice ") || strings.Count(out, "\nservice ") < strings.Count(out, "\nmodel ")/3 {
 		t.Errorf("services must not all go before a single model: %d services, %d models", strings.Count(out, "\nservice "), strings.Count(out, "\nmodel "))
 	}
-	if len(out) > input.MaxAnswer+200 || !strings.Contains(out, "\nmodel ") || !strings.Contains(out, "more services and models not shown") {
+	if len(out) > input.MaxAnswer || !strings.Contains(out, "\nmodel ") || !strings.Contains(out, "more services and models not shown") {
 		t.Errorf("%d bytes: some tables must stay and the cut of services and models must be said:\n...%s", len(out), out[max(0, len(out)-300):])
 	}
 }

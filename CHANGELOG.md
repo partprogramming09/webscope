@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.51 — 2026-12-17
+
+**No answer of `code` goes over 8000 bytes, and `code legacy` no longer fails when the comparison fills the answer.**
+
+- **The line that tells of a cut counts too (`vue.go`, `flows.go`, `code.go`).** Seen: `fields`, `flows` and `snap_diff` answered 8022 to 8040 bytes, because the text was cut at 8000 and the notice was added after. Each cut now leaves room for its notice, and `Handle` checks the whole answer once more, with the tenant line included.
+- **`code legacy {module}` (`legacy.go`).** Seen in the test: when the table comparison took more than the whole answer, the room left for the endpoints was negative and the call ended in `Failed: internal error (slice bounds out of range)`, with no data. The endpoints now always keep at least 2000 bytes; if the comparison does not fit in the rest, its end is cut.
+- **«only in legacy and named elsewhere in the backend» stops at 60 names**, as `docs/reference.md` already said; it had no limit.
+- **What a client may notice.** A cut answer shows one or two lines less than before. New text: `(cut at 8000 bytes: the end did not fit, narrow the call)`. When not even one line of a part fits, the notice counts all its lines (it said one less) and has no empty line before it.
+- Checked: `TestNoAnswerGoesOverTheCapAndACutSaysSo`, through `Handle`, on `fields`, `rows`, `snap_diff`, `map`, `map_back`, `flows`, `cases` and `legacy`; it failed before the change, and it fails again without the last check in `Handle`, without the room for the notice in `map`, or without the endpoints' 2000 bytes. The older tests that allowed 200 or 300 bytes more now allow none. Not checked: a real legacy folder. Not changed: `query` and `page`, which still add their notice after the limit.
+
 ## 0.7.50 — 2026-12-17
 
 **The time limit of the template parser test no longer fails on a slow CI runner.**

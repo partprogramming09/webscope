@@ -453,8 +453,11 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 	}
 	out := b.String()
 	if len(out) > input.MaxAnswer {
-		cut := strings.LastIndex(out[:input.MaxAnswer], "\n")
-		out = out[:cut] + fmt.Sprintf("\n(%d of %d columns shown, cut at %d bytes)", strings.Count(out[:cut], "\n")-1, len(cols), input.MaxAnswer)
+		note := func(shown int) string {
+			return fmt.Sprintf("\n(%d of %d columns shown, cut at %d bytes)", shown, len(cols), input.MaxAnswer)
+		}
+		cut := strings.LastIndex(out[:input.MaxAnswer-len(note(len(cols)))], "\n")
+		out = out[:cut] + note(strings.Count(out[:cut], "\n")-1)
 	}
 	return out, nil
 }
@@ -473,5 +476,7 @@ func (c *Tool) Handle(ctx context.Context, _ *mcp.CallToolRequest, in input.Args
 			}
 		}
 	}
+	// Each action cuts its own answer where it knows what can go; this covers what is added around it (the tenant line, the parts of legacy, a long error).
+	text = capOutHint(text, "the end did not fit, narrow the call")
 	return &mcp.CallToolResult{IsError: err != nil, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 }
