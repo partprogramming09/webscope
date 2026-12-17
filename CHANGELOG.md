@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.53 — 2026-12-17
+
+**`code` reads `Route::match([...], …)` in Laravel: one route per verb.**
+
+- **`Route::match` (`laravel.go`, both Laravel adapters).** Seen on a real project with `app/Modules`: the adapter read 1068 of the 1072 routes its `Routes/*.php` files declare; the 4 left out were two `Route::match(['put', 'post'], …)`. Now each verb of the list is a route, with the prefix of its group and the controller method, like `Route::put`.
+- **What a client may notice.** `map_back` shows those endpoints, and `contract`, `flows` and `cases` read the same routes; before they said nothing of them.
+- **Checked:** the laravel-std fixture has a `Route::match` and the route test asks for its two routes; on the real project the adapter reads 1072 of 1072 (the count of `rg` by the rule of the plan), and `map_back` finds the four `PUT`/`POST` routes asked as `METHOD /api/path`. Not checked: a `Route::match` with a closure, which is not read (as with the other closures).
+
 ## 0.7.52 — 2026-12-17
 
 **`code map_back` reads a request outside `/api/`, such as `GET /orders/7`.**

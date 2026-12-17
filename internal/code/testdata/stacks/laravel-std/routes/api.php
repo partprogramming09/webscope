@@ -21,3 +21,5 @@ Route::controller(OrderController::class)->group(function () {
     Route::get('shipments', 'index');
     Route::delete('shipments/{shipment}', 'destroy');
 });
+
+Route::match(['put', 'post'], 'drafts/{draft}', [OrderController::class, 'update']);

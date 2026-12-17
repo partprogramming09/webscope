@@ -50,6 +50,10 @@ func TestLaravelStdRoutes(t *testing.T) {
 		{"Route::group(['prefix'=>'x'], ...)", []backRoute{
 			{method: "PUT", uri: "v1/orders/{}", action: ctrl + "@update"},
 		}},
+		{"Route::match with two verbs", []backRoute{
+			{method: "PUT", uri: "drafts/{}", action: ctrl + "@update"},
+			{method: "POST", uri: "drafts/{}", action: ctrl + "@update"},
+		}},
 		{"Route::controller(X::class)->group with string methods", []backRoute{
 			{method: "GET", uri: "shipments", action: ctrl + "@index"},
 			{method: "DELETE", uri: "shipments/{}", action: ctrl + "@destroy"},

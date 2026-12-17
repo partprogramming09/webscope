@@ -14,6 +14,8 @@ import (
 
 var (
 	routeCall   = regexp.MustCompile(`(?s)Route::(get|post|put|patch|delete|apiResource)\(\s*'([^']*)'\s*,\s*\[?\s*([\w\\]+)::class(?:\s*,\s*'(\w+)')?[^;]*;`)
+	matchCall   = regexp.MustCompile(`(?s)Route::match\(\s*\[([^\]]*)\]\s*,\s*'([^']*)'\s*,\s*\[?\s*([\w\\]+)::class(?:\s*,\s*'(\w+)')?[^;]*;`)
+	matchVerb   = regexp.MustCompile(`(?i)['"](get|post|put|patch|delete|options)['"]`)
 	routePrefix = regexp.MustCompile(`(?s)Route::prefix\('([^']+)'\)[^;{]*?->group\(\s*function\s*\(\)\s*\{`)
 	useRe       = regexp.MustCompile(`(?m)^use ([\w\\]+);`)
 	limitRe     = regexp.MustCompile(`->(only|except)\(\[([^\]]*)\]\)`)
@@ -205,6 +207,19 @@ func fileRoutes(files []string, all fsx.Lines, pick func(string) bool, std bool)
 				method = "__invoke"
 			}
 			add(m[0], backRoute{method: strings.ToUpper(kind), uri: normalize(fullURI), action: cls + "@" + method, name: routeNameAt(text, m[0])})
+		}
+		for _, m := range matchCall.FindAllStringSubmatchIndex(text, -1) { // Route::match(['put', 'post'], …): one route per verb
+			parts, _ := context(m[0])
+			if uri := strings.Trim(text[m[4]:m[5]], "/"); uri != "" {
+				parts = append(parts, uri)
+			}
+			method := "__invoke"
+			if m[8] >= 0 {
+				method = text[m[8]:m[9]]
+			}
+			for _, v := range matchVerb.FindAllStringSubmatch(text[m[2]:m[3]], -1) {
+				add(m[0], backRoute{method: strings.ToUpper(v[1]), uri: normalize(strings.Join(parts, "/")), action: full(text[m[6]:m[7]]) + "@" + method, name: routeNameAt(text, m[0])})
+			}
 		}
 		if std {
 			for _, m := range resourceCall.FindAllStringSubmatchIndex(text, -1) {
