@@ -456,10 +456,24 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 		note := func(shown int) string {
 			return fmt.Sprintf("\n(%d of %d columns shown, cut at %d bytes)", shown, len(cols), input.MaxAnswer)
 		}
-		cut := strings.LastIndex(out[:input.MaxAnswer-len(note(len(cols)))], "\n")
+		cut := strings.LastIndex(out[:input.MaxAnswer-tenantLine-len(note(len(cols)))], "\n")
 		out = out[:cut] + note(strings.Count(out[:cut], "\n")-1)
 	}
 	return out, nil
+}
+
+// tenantLine is the room that fields leaves for the line run puts first when it picks the only tenant, so that the count of columns is not cut.
+const tenantLine = 200
+
+// capWhole cuts the whole answer at input.MaxAnswer; an error keeps its end, which is the next step.
+func capWhole(s string) string {
+	i := strings.LastIndex(s, ". Next: ")
+	if len(s) <= input.MaxAnswer || !strings.HasPrefix(s, "Failed: ") || i < 0 || len(s)-i > input.MaxAnswer/2 {
+		return capOutHint(s, "the end did not fit, narrow the call")
+	}
+	next := " (cut)" + s[i:]
+	room := input.MaxAnswer - len(next)
+	return s[:max(0, strings.LastIndexAny(s[:room], "\n "))] + next
 }
 
 // Handle answers a code call: text on success, and on failure a text that starts with "Failed:" and names the next step, marked as an error.
@@ -477,6 +491,6 @@ func (c *Tool) Handle(ctx context.Context, _ *mcp.CallToolRequest, in input.Args
 		}
 	}
 	// Each action cuts its own answer where it knows what can go; this covers what is added around it (the tenant line, the parts of legacy, a long error).
-	text = capOutHint(text, "the end did not fit, narrow the call")
+	text = capWhole(text)
 	return &mcp.CallToolResult{IsError: err != nil, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 }

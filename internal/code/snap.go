@@ -284,7 +284,7 @@ func (c *Tool) snapDiff(ctx context.Context, args map[string]any) (string, error
 	if len(all) == 0 {
 		return head + ": no changes", nil
 	}
-	return capOut(head + "\n" + strings.Join(all, "\n")), nil
+	return capOutHint(head+"\n"+strings.Join(all, "\n"), "take the snap with a WHERE or fewer columns"), nil
 }
 
 func mapKeys[V any](m map[string]V) func(func(string) bool) {

@@ -285,8 +285,10 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 	if module := input.Str(args, "module"); module != "" {
 		tail = append(tail, c.againstNew(module, legacyTables, written))
 	}
-	// A comparison that fills the answer is cut at its end: the endpoints always keep a share.
-	room := max(minLegacyRoom, input.MaxAnswer-len(strings.Join(out, "\n"))-len(strings.Join(tail, "\n"))-80)
+	room := input.MaxAnswer - len(strings.Join(out, "\n")) - len(strings.Join(tail, "\n")) - 80
+	if room < 0 { // the comparison comes first while it fits whole; one that does not fit is cut anyway, so the endpoints keep a share
+		room = minLegacyRoom
+	}
 	out = append(out, cutLines(strings.Join(lines, "\n"), room, "endpoints"))
 	return strings.Join(append(out, tail...), "\n"), nil
 }

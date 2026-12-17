@@ -244,7 +244,7 @@ func TestFieldsCutsAnAnswerThatIsTooBigAndSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := code(t, c, "fields", map[string]any{"table": "wide"})
-	if err != nil || len(out) > input.MaxAnswer || !strings.Contains(out, "columns shown") {
+	if err != nil || len(out) > input.MaxAnswer-tenantLine || !strings.Contains(out, "columns shown") {
 		t.Errorf("%d bytes: %v\n%.300s", len(out), err, out)
 	}
 }

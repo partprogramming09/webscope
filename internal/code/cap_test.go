@@ -61,13 +61,14 @@ func TestNoAnswerGoesOverTheCapAndACutSaysSo(t *testing.T) {
 		name, action string
 		args         map[string]any
 		setup        func(t *testing.T) *Tool
-		want         string // how the answer tells of the cut
+		want         string // how the answer tells of the cut, or what the cut must leave
+		failed       bool
 	}{
 		{"fields of a wide table", "fields", map[string]any{"table": "wide"}, func(t *testing.T) *Tool {
 			c := codeSetup(t)
 			run(t, writeDB(t, c), wide("wide"))
 			return c
-		}, "of 400 columns shown"},
+		}, "of 400 columns shown", false},
 		{"rows of a wide table in the only tenant", "rows", map[string]any{"table": "wide", "a": map[string]any{"column_number_000_with_a_long_name": "a"}, "b": map[string]any{"column_number_000_with_a_long_name": "b"}}, func(t *testing.T) *Tool {
 			dir := t.TempDir()
 			open := func(name string) *sql.DB {
@@ -89,7 +90,7 @@ func TestNoAnswerGoesOverTheCapAndACutSaysSo(t *testing.T) {
 			c := codeSetup(t)
 			c.Src = &db.Source{URL: "sqlite://" + filepath.Join(dir, "central.db"), TenantQuery: db.HynTenantQuery}
 			return c
-		}, "cut at 8000 bytes"},
+		}, "cut at 8000 bytes", false},
 		{"snap_diff of many new rows", "snap_diff", map[string]any{"name": "s"}, func(t *testing.T) *Tool {
 			c := codeSetup(t)
 			conn := writeDB(t, c)
@@ -99,7 +100,7 @@ func TestNoAnswerGoesOverTheCapAndACutSaysSo(t *testing.T) {
 			}
 			run(t, conn, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1500) INSERT INTO many SELECT i, 'note' || i FROM n")
 			return c
-		}, "cut at 8000 bytes"},
+		}, "cut at 8000 bytes", false},
 		{"map of a module with many calls", "map", map[string]any{"module": "crm/quotes"}, func(t *testing.T) *Tool {
 			c := mapSetup(t)
 			var b strings.Builder
@@ -108,12 +109,18 @@ func TestNoAnswerGoesOverTheCapAndACutSaysSo(t *testing.T) {
 			}
 			put(t, filepath.Join(c.Front, "src/modules/crm/quotes/services/many.ts"), b.String())
 			return c
-		}, "cut at 8000 bytes"},
-		{"map_back of a module with many endpoints", "map_back", map[string]any{"query": "quotes"}, func(t *testing.T) *Tool { return manyEndpoints(t, "get") }, "more endpoints not shown"},
-		{"flows of a module with many endpoints", "flows", map[string]any{"module": "crm/quotes"}, func(t *testing.T) *Tool { return manyEndpoints(t, "get") }, "lines of endpoints not shown"},
-		{"cases of a module with many endpoints", "cases", map[string]any{"module": "crm/quotes"}, func(t *testing.T) *Tool { return manyEndpoints(t, "post") }, "shown: ask for a narrower module"},
-		{"legacy with many tables that the backend names", "legacy", map[string]any{"path": "big", "module": "crm/quotes"}, func(t *testing.T) *Tool { return bigLegacy(t, 200) }, "lines of endpoints not shown"},
-		{"legacy whose comparison alone fills the answer", "legacy", map[string]any{"path": "big", "module": "crm/quotes"}, func(t *testing.T) *Tool { return bigLegacy(t, 70) }, "\nserver/endpoint_000.php <- "},
+		}, "cut at 8000 bytes", false},
+		{"map_back of a module with many endpoints", "map_back", map[string]any{"query": "quotes"}, func(t *testing.T) *Tool { return manyEndpoints(t, "get") }, "more endpoints not shown", false},
+		{"flows of a module with many endpoints", "flows", map[string]any{"module": "crm/quotes"}, func(t *testing.T) *Tool { return manyEndpoints(t, "get") }, "lines of endpoints not shown", false},
+		{"cases of a module with many endpoints", "cases", map[string]any{"module": "crm/quotes"}, func(t *testing.T) *Tool { return manyEndpoints(t, "post") }, "shown: ask for a narrower module", false},
+		{"legacy with many tables that the backend names", "legacy", map[string]any{"path": "big", "module": "crm/quotes"}, func(t *testing.T) *Tool { return bigLegacy(t, 200) }, "lines of endpoints not shown", false},
+		{"legacy whose comparison alone fills the answer", "legacy", map[string]any{"path": "big", "module": "crm/quotes"}, func(t *testing.T) *Tool { return bigLegacy(t, 70) }, "\nserver/endpoint_000.php <- ", false},
+		{"legacy whose comparison fits and leaves little room", "legacy", map[string]any{"path": "big", "module": "crm/quotes"}, func(t *testing.T) *Tool { return bigLegacy(t, 45) }, "\nboth: ", false},
+		{"error that lists the columns of a wide table", "rows", map[string]any{"table": "quotes", "a": map[string]any{"id": 1}, "b": map[string]any{"id": 2}, "children": map[string]any{"wide": "nope"}}, func(t *testing.T) *Tool {
+			c := codeSetup(t)
+			run(t, writeDB(t, c), wide("wide"))
+			return c
+		}, ". Next: ", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,7 +129,7 @@ func TestNoAnswerGoesOverTheCapAndACutSaysSo(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := res.Content[0].(*mcp.TextContent).Text
-			if len(out) > input.MaxAnswer || len(out) < input.MaxAnswer/2 || res.IsError || !strings.Contains(out, tc.want) {
+			if len(out) > input.MaxAnswer || len(out) < input.MaxAnswer/2 || res.IsError != tc.failed || !strings.Contains(out, tc.want) {
 				t.Errorf("%d bytes (want %d to %d), error %v, want %q in it:\n%.200s\n…%s", len(out), input.MaxAnswer/2, input.MaxAnswer, res.IsError, tc.want, out, out[max(0, len(out)-300):])
 			}
 		})
