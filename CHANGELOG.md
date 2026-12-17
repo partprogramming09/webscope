@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.50 — 2026-12-17
+
+**The time limit of the template parser test no longer fails on a slow CI runner.**
+
+- **`TestTemplatesParserLimits` (`templates_test.go`).** Seen: the macOS job failed with the parser taking 207.95 ms against a fixed limit of 200 ms. The two inputs are now three times larger and the limit is 3 s: the real parser takes at most 0.21 s with `-race`, and a parser broken on purpose (no scan budget, line numbers counted from the top) takes from 5.9 s to 26.9 s. Only a test changes; no tool prints anything different.
+- **`docs/reference.md`.** Its variables and actions were compared with the code: `WEBSCOPE_UPLOADS`, `code rows` and `code leftovers` were missing and are now described. The "last reviewed" line said 0.7.19.
+- Checked: the test against the real and the broken parser, with and without `-race`.
+
 ## 0.7.49 — 2026-12-12
 
 **The tool descriptions say what each tool is for, when another one fits, and what it can change.**

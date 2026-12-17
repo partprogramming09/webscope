@@ -285,28 +285,32 @@ func TestTemplatesNamedRoutes(t *testing.T) {
 	})
 }
 
+// maxFormParse bounds the parse of a hostile template. The inputs are large so that a scan without its budget, or line numbers counted from the top each time,
+// takes well over it, while the real parser stays more than ten times under it and leaves room for a loaded CI runner.
+const maxFormParse = 3 * time.Second
+
 func TestTemplatesParserLimits(t *testing.T) {
-	t.Run("170k unclosed form tags parse in under 200ms", func(t *testing.T) {
-		src := strings.Repeat("<form ", 170000)
+	t.Run("510k unclosed form tags stop at the scan budget", func(t *testing.T) {
+		src := strings.Repeat("<form ", 510000)
 		start := time.Now()
 		got := parseTemplateForms(src)
-		if d := time.Since(start); d > 200*time.Millisecond {
-			t.Fatalf("parseTemplateForms took %v (> 200ms)", d)
+		if d := time.Since(start); d > maxFormParse {
+			t.Fatalf("parseTemplateForms took %v (> %v)", d, maxFormParse)
 		}
 		if len(got) != 0 {
 			t.Errorf("got %d forms, want 0", len(got))
 		}
 	})
 
-	t.Run("80k forms parse in under 200ms with incremental line numbers", func(t *testing.T) {
-		src := strings.Repeat("<form></form>\n", 80000)
+	t.Run("240k forms parse with incremental line numbers", func(t *testing.T) {
+		src := strings.Repeat("<form></form>\n", 240000)
 		start := time.Now()
 		got := parseTemplateForms(src)
-		if d := time.Since(start); d > 200*time.Millisecond {
-			t.Fatalf("parseTemplateForms took %v (> 200ms)", d)
+		if d := time.Since(start); d > maxFormParse {
+			t.Fatalf("parseTemplateForms took %v (> %v)", d, maxFormParse)
 		}
-		if len(got) != 80000 || got[79999].line != 80000 {
-			t.Errorf("got %d forms (last line %d), want 80000 (last line 80000)", len(got), got[len(got)-1].line)
+		if len(got) != 240000 || got[239999].line != 240000 {
+			t.Errorf("got %d forms (last line %d), want 240000 (last line 240000)", len(got), got[len(got)-1].line)
 		}
 	})
 
