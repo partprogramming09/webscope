@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.54 — 2026-12-17
+
+**`code map` keeps the whole address of a call built with `+`, such as `'orders/' + id + '/items'`.**
+
+- **A quoted URL followed by `+` (`vue.go`).** Seen on a real Vue project: `flows` said «api without a route in the backend» for a call written like `'search/orders-kind/' + kind + '/' + id`, whose route `search/orders-kind/{kind}/{id}` exists. Only the first quoted piece was read, so the address stopped at its first parameter. Now each following `+ 'text'` or `+ name` (also `order.id` and `ids[0]`) is added, a name as `${name}`, up to the first piece that is neither: a function call (`+ encodeURIComponent(id)`), a parenthesis or a ternary.
+- **What a client may notice.** `map` prints those addresses whole: `api GET orders/${id}` where it printed `api GET orders/`. `map_back`, `contract`, `flows` and `cases` match them against the route with the same number of parts, so a call that used to fall on several shorter routes (`GET`, `PUT` and `DELETE orders/{}`) now falls on its own (`PUT orders/{}/close`).
+- **Docs.** `docs/reference.md` lists two known limits seen on real projects: a Laravel route whose action is a closure is not read, and neither is a call whose URL starts with a function call.
+- **Checked:** a table test of the pieces read and where the reading stops, and a `map_back` test with a route of two parameters, red before the change; on the real project the false «without a route» is gone and three sampled modules print the same calls with their whole address, no answer cut. Not checked: a URL that starts with a function call, which is still not read as a call (5 of 8 calls in one sampled module).
+
 ## 0.7.53 — 2026-12-17
 
 **`code` reads `Route::match([...], …)` in Laravel: one route per verb.**

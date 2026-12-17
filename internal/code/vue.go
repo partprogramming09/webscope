@@ -27,6 +27,9 @@ var (
 	i18nRe     = regexp.MustCompile(`\$?\bt\(\s*['"]([^'"]+)`)
 )
 
+// urlPart is one more piece of a URL built with +: a quoted literal, or a name (`id`, `order.id`, `ids[0]`) that becomes a ${parameter}.
+var urlPart = regexp.MustCompile(`^\s*\+\s*(?:'([^']*)'|"([^"]*)"|([\w$]+(?:\.[\w$]+)*(?:\[[^\]\n]*\])?))`)
+
 // vueModules is the exact frontend adapter: src/modules with Routes.ts files.
 type vueModules struct{}
 
@@ -121,10 +124,34 @@ func indexModules(base string) (map[string]*frontModule, []string, error) {
 					url = text[h[g]:h[g+1]]
 				}
 			}
+			if h[6] >= 0 || h[8] >= 0 { // a quoted URL may go on with + ('orders/' + id + '/items')
+				url += urlTail(text[h[1]:])
+			}
 			m.calls = append(m.calls, fmt.Sprintf("%s %s  %s:%d", strings.ToUpper(text[h[2]:h[3]]), url, rel, lineAt(text, h[0])))
 		}
 	}
 	return mods, names, nil
+}
+
+// urlTail is what follows a quoted URL as `+ piece + piece`, with each name as ${name}; it stops at the first piece it cannot read, a call included.
+func urlTail(rest string) string {
+	var b strings.Builder
+	for n := 0; n < 20; n++ { // 20 pieces: a URL longer than that is not an address
+		m := urlPart.FindStringSubmatch(rest)
+		if m == nil {
+			break
+		}
+		rest = rest[len(m[0]):]
+		if m[3] != "" && strings.HasPrefix(strings.TrimSpace(rest), "(") { // a call: its value is unknown
+			break
+		}
+		if m[3] != "" {
+			b.WriteString("${" + m[3] + "}")
+		} else {
+			b.WriteString(m[1] + m[2])
+		}
+	}
+	return b.String()
 }
 
 func slicesContains(s []string, v string) bool {

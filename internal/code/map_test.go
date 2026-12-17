@@ -601,3 +601,34 @@ func TestMapBackReadsARequestAsPageCapturesIt(t *testing.T) {
 		}
 	}
 }
+
+func TestMapBackFollowsAURLBuiltWithPlusPastItsFirstParameter(t *testing.T) {
+	c := contractSetup(t, orderRules, "  name: string;", true)
+	writeTree(t, c.Backend, map[string]string{"app/Modules/Sales/Orders/Routes/api.php": "<?php\nuse App\\Modules\\Sales\\Orders\\Controllers\\OrderController;\nRoute::get('search/orders-kind/{kind}/{id}', [OrderController::class, 'store']);\n"})
+	writeTree(t, c.Front, map[string]string{"src/modules/sales/orders/composables/useOrders.ts": "export function useOrders() {\n  async function find(kind: string, id: number) {\n    return axios.get('search/orders-kind/' + kind + '/' + id, { params: { a: 1 } })\n  }\n}\n"})
+	out, err := code(t, c, "map_back", map[string]any{"query": "sales/orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "without a route") || !strings.Contains(out, "api GET search/orders-kind/{}/{} -> OrderController@store") || !strings.Contains(out, "<- ") {
+		t.Fatalf("the second parameter of the URL is lost:\n%s", out)
+	}
+}
+
+func TestURLTailReadsThePiecesAfterAQuotedURL(t *testing.T) {
+	cases := []struct{ rest, want string }{
+		{" + kind + '/' + id, { params })", "${kind}/${id}"},
+		{"+order.id+'/items')", "${order.id}/items"},
+		{` + "?page=" + page)`, "?page=${page}"},
+		{" + ids[0])", "${ids[0]}"},
+		{" + (a ? 'x' : 'y'))", ""},
+		{", payload)", ""},
+		{" + encodeURIComponent(id) + '/items')", ""},
+		{" + id + '/' + slug.trim())", "${id}/"},
+	}
+	for _, c := range cases {
+		if got := urlTail(c.rest); got != c.want {
+			t.Errorf("urlTail(%q) = %q, want %q", c.rest, got, c.want)
+		}
+	}
+}
