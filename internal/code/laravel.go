@@ -14,7 +14,7 @@ import (
 
 var (
 	routeCall   = regexp.MustCompile(`(?s)Route::(get|post|put|patch|delete|apiResource)\(\s*'([^']*)'\s*,\s*\[?\s*([\w\\]+)::class(?:\s*,\s*'(\w+)')?[^;]*;`)
-	matchCall   = regexp.MustCompile(`(?s)Route::match\(\s*\[([^\]]*)\]\s*,\s*'([^']*)'\s*,\s*\[?\s*([\w\\]+)::class(?:\s*,\s*'(\w+)')?[^;]*;`)
+	matchCall   = regexp.MustCompile(`(?s)Route::match\(\s*(\[[^\]]*\]|'\w+'|"\w+")\s*,\s*'([^']*)'\s*,\s*\[?\s*([\w\\]+)::class(?:\s*,\s*'(\w+)')?[^;]*;`)
 	matchVerb   = regexp.MustCompile(`(?i)['"](get|post|put|patch|delete|options)['"]`)
 	routePrefix = regexp.MustCompile(`(?s)Route::prefix\('([^']+)'\)[^;{]*?->group\(\s*function\s*\(\)\s*\{`)
 	useRe       = regexp.MustCompile(`(?m)^use ([\w\\]+);`)
@@ -427,7 +427,7 @@ func requestPath(q string) (path, method string, captured bool) {
 	if m := requestLine.FindStringSubmatch(strings.TrimSpace(q)); m != nil {
 		return m[2], strings.ToUpper(m[1]), true
 	}
-	if m := webLine.FindStringSubmatch(strings.TrimSpace(q)); m != nil {
+	if m := webLine.FindStringSubmatch(strings.TrimSpace(q)); m != nil && !strings.EqualFold(m[2], "api") { // a bare /api is no route
 		return m[2], strings.ToUpper(m[1]), true
 	}
 	return q, "", false

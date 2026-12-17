@@ -616,19 +616,22 @@ func TestMapBackFollowsAURLBuiltWithPlusPastItsFirstParameter(t *testing.T) {
 }
 
 func TestURLTailReadsThePiecesAfterAQuotedURL(t *testing.T) {
-	cases := []struct{ rest, want string }{
-		{" + kind + '/' + id, { params })", "${kind}/${id}"},
-		{"+order.id+'/items')", "${order.id}/items"},
-		{` + "?page=" + page)`, "?page=${page}"},
-		{" + ids[0])", "${ids[0]}"},
-		{" + (a ? 'x' : 'y'))", ""},
-		{", payload)", ""},
-		{" + encodeURIComponent(id) + '/items')", ""},
-		{" + id + '/' + slug.trim())", "${id}/"},
+	cases := []struct{ url, rest, want string }{
+		{"search/kind/", " + kind + '/' + id, { params })", "search/kind/${kind}/${id}"},
+		{"orders/", "+order.id+'/items')", "orders/${order.id}/items"},
+		{"orders", ` + "?page=" + page)`, "orders?page=${page}"},
+		{"orders/", " + ids[0])", "orders/${ids[0]}"},
+		{"orders/", " + (a ? 'x' : 'y'))", "orders/"},
+		{"orders", ", payload)", "orders"},
+		{"orders/", " + encodeURIComponent(id) + '/items')", "orders/"},
+		{"orders/", " + id + '/' + slug.trim())", "orders/${id}/"},
+		{"/orders", " + qs)", "/orders"},                // a name glued to a word is a query string, not a part
+		{"version/", " + 2 + '/items')", "version/"},    // a number is not a parameter
+		{"orders/", " + isNew ? 'a' : 'b')", "orders/"}, // the ternary takes the whole sum
 	}
 	for _, c := range cases {
-		if got := urlTail(c.rest); got != c.want {
-			t.Errorf("urlTail(%q) = %q, want %q", c.rest, got, c.want)
+		if got := urlTail(c.url, c.rest); got != c.want {
+			t.Errorf("urlTail(%q, %q) = %q, want %q", c.url, c.rest, got, c.want)
 		}
 	}
 }

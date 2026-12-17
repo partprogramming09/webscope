@@ -23,3 +23,4 @@ Route::controller(OrderController::class)->group(function () {
 });
 
 Route::match(['put', 'post'], 'drafts/{draft}', [OrderController::class, 'update']);
+Route::match('patch', 'drafts/{draft}/send', [OrderController::class, 'update']);

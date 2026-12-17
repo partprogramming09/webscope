@@ -62,7 +62,7 @@ func scanCalls(texts map[string]string) func(text string) []call {
 			verb := strings.ToUpper(text[h[4]:h[5]])
 			for g := 6; g <= 10; g += 2 {
 				if h[g] >= 0 {
-					add(verb, text[h[g]:h[g+1]], base[client], h[0])
+					add(verb, urlTail(text[h[g]:h[g+1]], text[h[1]:]), base[client], h[0])
 				}
 			}
 		}

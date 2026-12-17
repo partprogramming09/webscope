@@ -54,6 +54,9 @@ func TestLaravelStdRoutes(t *testing.T) {
 			{method: "PUT", uri: "drafts/{}", action: ctrl + "@update"},
 			{method: "POST", uri: "drafts/{}", action: ctrl + "@update"},
 		}},
+		{"Route::match with one verb as a string", []backRoute{
+			{method: "PATCH", uri: "drafts/{}/send", action: ctrl + "@update"},
+		}},
 		{"Route::controller(X::class)->group with string methods", []backRoute{
 			{method: "GET", uri: "shipments", action: ctrl + "@index"},
 			{method: "DELETE", uri: "shipments/{}", action: ctrl + "@destroy"},
@@ -131,6 +134,7 @@ func TestMapBackReadsAMethodAndAPathOutsideAPI(t *testing.T) {
 		{"laravel-std", "get http://localhost:8000/orders?page=2", "api GET orders -> OrderController@index", "api POST orders"},
 		{"laravel-std", "GET /orders/", "api GET orders -> OrderController@index", "api POST orders"},
 		{"laravel-std", "GET /", "no module or route contains «GET /»", "api "},
+		{"laravel-std", "GET http://localhost:8000/api", "no module or route contains «GET http://localhost:8000/api»", "no route matches"},
 		{"dotnet", "GET /health", "api ANY health -> ", "no route matches"},
 	}
 	for _, c := range cases {
