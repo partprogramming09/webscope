@@ -162,7 +162,7 @@ func (c *Tool) do(ctx context.Context, in input.Args) (string, error) {
 	case "map_back":
 		return c.mapBack(in.Args)
 	case "contract":
-		return c.contract(in.Args)
+		return c.contractWith(ctx, in.Args)
 	case "flows":
 		return c.flows(in.Args)
 	case "cases":
@@ -317,59 +317,10 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 		return "", err
 	}
 	defer tx.Rollback()
-	type col struct{ name, kind, null, def string }
-	var cols []col
 	dl := db.For(driver)
-	if driver == "postgres" || driver == "sqlserver" {
-		rows, err := tx.QueryContext(ctx, dl.Fields(table))
-		if err != nil {
-			return "", err
-		}
-		for rows.Next() {
-			var n, t, null string
-			var d sql.NullString
-			if err := rows.Scan(&n, &t, &null, &d); err != nil {
-				rows.Close()
-				return "", err
-			}
-			cols = append(cols, col{n, t, null, d.String})
-		}
-		rows.Close()
-	} else if driver == "mysql" {
-		rows, err := tx.QueryContext(ctx, dl.Fields(table))
-		if err != nil {
-			return "", err
-		}
-		for rows.Next() {
-			var f, t, n, k, e string
-			var d sql.NullString
-			if err := rows.Scan(&f, &t, &n, &k, &d, &e); err != nil {
-				rows.Close()
-				return "", err
-			}
-			cols = append(cols, col{f, t, n, d.String})
-		}
-		rows.Close()
-	} else {
-		rows, err := tx.QueryContext(ctx, dl.Fields(table))
-		if err != nil {
-			return "", err
-		}
-		for rows.Next() {
-			var id, notnull, pk int
-			var n, t string
-			var d sql.NullString
-			if err := rows.Scan(&id, &n, &t, &notnull, &d, &pk); err != nil {
-				rows.Close()
-				return "", err
-			}
-			null := "YES"
-			if notnull == 1 {
-				null = "NO"
-			}
-			cols = append(cols, col{n, t, null, d.String})
-		}
-		rows.Close()
+	cols, err := tableColumns(ctx, tx, driver, table)
+	if err != nil {
+		return "", err
 	}
 	if len(cols) == 0 {
 		return "", fmt.Errorf("the table %s has no columns or does not exist", table)

@@ -4,13 +4,19 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // rule is one key of the validation rules of a backend method; a nested key (items.*.qty) counts under its first part.
+// max is its longest length (max:N, size:N, between:A,N; 0 when none), str that it is validated as text, listed that something other than
+// a length bounds its values (in:, exists:, an enum, uuid, a date format), unread that a part of it may bound the length in a way not read here.
 type rule struct {
 	name               string
 	required, nullable bool
+	str, listed        bool
+	unread             bool
+	max                int
 	line               int
 }
 
@@ -20,6 +26,7 @@ type ruleSet struct {
 	source, file string
 	rules        []rule
 	literal      bool
+	table        string // table of its first unique rule, to compare max: with the columns
 }
 
 var (
@@ -29,7 +36,24 @@ var (
 	nullableWord = regexp.MustCompile(`\bnullable\b`)
 	inlineCall   = regexp.MustCompile(`(?:\bvalidate|\bValidator::make)\([^\[;]*\[`)
 	sometimesRe  = regexp.MustCompile(`\bsometimes\b`)
+	maxRule      = regexp.MustCompile(`['"|](?:(?:max|size|digits):|(?:digits_)?between:\d+,)(\d+)\b`)
+	// A computed max:, a pattern, a rule object or a variable: any of them may bound the length.
+	unreadRule = regexp.MustCompile(`['"|](?:max|size|digits|between|digits_between):|['"|](?:not_)?regex:|\bnew\s|\w::\w|\$\w`)
+	uniqueCall = regexp.MustCompile(`\bRule::unique\([^)]*\)(?:->ignore\([^)]*\))?`)
+	returnVar  = regexp.MustCompile(`^\$(\w+)\s*;`)
+	stringRule = regexp.MustCompile(`['"|]string['"|]`)
+	listRule   = regexp.MustCompile(`['"|](?:in:|exists:|date_format:|(?:uuid|ulid|ip|ipv4|ipv6|mac_address|timezone)\b)|\bRule::(?:in|exists|enum)\(|\bnew\s+Enum\(`)
+	uniqueRule = regexp.MustCompile(`\bRule::unique\(\s*['"](\w+)['"]|['"|]unique:(\w+)`)
 )
+
+// uniqueTable is the table of the first unique rule in text (Rule::unique('t', …) or unique:t,…), "" when there is none.
+func uniqueTable(text string) string {
+	m := uniqueRule.FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	return m[1] + m[2]
+}
 
 // rulesFor reads the validation rules of method in controllerFile: the FormRequest of its parameters (found by its use line, or in the namespace
 // of the controller) or a validate([…]) inside its body. root is the real path of the backend; a request outside it is never read.
@@ -62,7 +86,7 @@ func rulesFor(root, controllerFile, method string) (ruleSet, error) {
 		if end < 0 {
 			return ruleSet{source: "inline validate", file: controllerFile}, nil
 		}
-		return ruleSet{source: "inline validate", file: controllerFile, rules: keysOf(text, open, end), literal: true}, nil
+		return ruleSet{source: "inline validate", file: controllerFile, rules: keysOf(text, open, end), literal: true, table: uniqueTable(text[open : end+1])}, nil
 	}
 	if missing != "" { // its rules are unknown, not absent
 		return ruleSet{source: missing}, nil
@@ -95,6 +119,15 @@ func rulesOfRequest(text string) ruleSet {
 		return ruleSet{}
 	}
 	open := bodyAt + ret[1]
+	// return $rules; built earlier as $rules = [ … ]: read that array; keys added to it afterwards are not seen, so not literal.
+	viaVar := false
+	if m := returnVar.FindStringSubmatch(text[open:min(len(text), open+80)]); m != nil {
+		at := regexp.MustCompile(`\$` + m[1] + `\s*=\s*\[`).FindStringIndex(body)
+		if at == nil {
+			return ruleSet{}
+		}
+		open, viaVar = bodyAt+at[1]-1, true
+	}
 	if open >= len(text) || text[open] != '[' {
 		return ruleSet{}
 	}
@@ -102,8 +135,8 @@ func rulesOfRequest(text string) ruleSet {
 	if end < 0 {
 		return ruleSet{}
 	}
-	literal := strings.HasPrefix(strings.TrimLeft(text[end+1:], " \t\r\n"), ";")
-	return ruleSet{rules: keysOf(text, open, end), literal: literal}
+	literal := !viaVar && strings.HasPrefix(strings.TrimLeft(text[end+1:], " \t\r\n"), ";")
+	return ruleSet{rules: keysOf(text, open, end), literal: literal, table: uniqueTable(text[open : end+1])}
 }
 
 // keysOf reads the 'key' => value pairs at the first level of the PHP array text[open:end+1].
@@ -134,6 +167,14 @@ func keysOf(text string, open, end int) []rule {
 					if !child {
 						out[idx].required = requiredWord.MatchString(value) && !sometimesRe.MatchString(value)
 						out[idx].nullable = nullableWord.MatchString(value)
+						bounds := uniqueCall.ReplaceAllString(value, "") // its table, column and ignored id say nothing about the length
+						out[idx].str = stringRule.MatchString(bounds)
+						out[idx].listed = listRule.MatchString(bounds)
+						if m := maxRule.FindStringSubmatch(bounds); m != nil {
+							out[idx].max, _ = strconv.Atoi(m[1])
+						} else {
+							out[idx].unread = unreadRule.MatchString(bounds)
+						}
 					}
 					i = vend - 1
 					continue
