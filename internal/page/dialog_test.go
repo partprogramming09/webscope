@@ -38,3 +38,26 @@ func TestAClickThatReopensTheSameDialogIsToldApart(t *testing.T) {
 		t.Errorf("a click on a disabled button says so: %q", out[4])
 	}
 }
+
+// TestAButtonThatDisablesItselfWasNotIgnored: only a button that was disabled before the click is told as ignored; one that its own handler disables
+// (an Edit button that unlocks the form) did work.
+func TestAButtonThatDisablesItselfWasNotIgnored(t *testing.T) {
+	app, mu, html_ := fixtureApp(t)
+	p := testPage(t, app.URL)
+	load, err := askPage(t, p, "load", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := `(()=>{document.body.insertAdjacentHTML('afterbegin','<button type=button id=once>Modificar</button><input id=locked disabled>');const b=document.getElementById('once');window.hits=0;b.onclick=()=>{hits++;b.disabled=true;document.getElementById('locked').disabled=false};return 'built'})()`
+	click, err := snippet("click", map[string]any{"selector": "#once"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runSnippets(t, p, app, mu, html_, []string{load, build, click, "String(hits)+document.getElementById('locked').disabled", click, "String(hits)"})
+	if !strings.Contains(out[2], "clicked") || strings.Contains(out[2], "it is disabled") || out[3] != "1false" {
+		t.Errorf("the click worked and then the button disabled itself: %q, state %q", out[2], out[3])
+	}
+	if !strings.Contains(out[4], "it is disabled") || out[5] != "1" {
+		t.Errorf("the second click finds it disabled: %q, hits %q", out[4], out[5])
+	}
+}
