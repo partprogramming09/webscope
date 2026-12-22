@@ -81,7 +81,7 @@ func TestAMissingTableWithoutATenantSaysToPassOne(t *testing.T) {
 
 func TestHelpListsContract(t *testing.T) {
 	out, _ := code(t, codeSetup(t), "help", nil)
-	if !slices.Contains(codeActions, "contract") || !strings.Contains(out, "contract {endpoint}") {
+	if !slices.Contains(codeActions, "contract") || !strings.Contains(out, "contract {endpoint, table?, tenant?, map?}") {
 		t.Fatalf("contract must be listed and explained:\n%s", out)
 	}
 }

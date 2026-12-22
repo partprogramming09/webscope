@@ -1,6 +1,7 @@
 package code
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,11 @@ var endpointRe = regexp.MustCompile(`(?i)^\s*(get|post|put|patch|delete)\s+(?:ht
 
 // contract compares what the front calls to an endpoint send with the validation rules of its backend method: only the differences.
 func (c *Tool) contract(args map[string]any) (string, error) {
+	return c.contractWith(context.Background(), args)
+}
+
+// contractWith is contract; on Laravel it also compares the max: of each text rule with the size of its column (limitLines).
+func (c *Tool) contractWith(ctx context.Context, args map[string]any) (string, error) {
 	m := endpointRe.FindStringSubmatch(input.Str(args, "endpoint"))
 	if m == nil {
 		return "", errors.New("contract needs endpoint as METHOD /path, such as POST /api/orders")
@@ -115,6 +121,13 @@ func (c *Tool) contract(args map[string]any) (string, error) {
 			default:
 				out = append(out, "incomplete: the rules are not a plain [ … ] (array_merge, parent::rules(), +): keys may be missing, so «sent, not in rules» is left out")
 			}
+		}
+		if !isNodeReader {
+			lim, err := c.limitLines(ctx, args, rs)
+			if err != nil {
+				return "", err
+			}
+			out = append(out, lim...)
 		}
 	}
 	return capOutHint(strings.Join(append(out, c.frontSide(routes, route, rs)...), "\n"), "the front calls that did not fit are left out"), nil
