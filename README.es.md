@@ -55,7 +55,7 @@ Una sesión típica, en el orden que mejor funciona:
 ### Requisitos
 
 - Un cliente MCP. Los pasos de abajo usan Claude Code; [docs/install.md](docs/install.md) (en inglés) cubre Codex, Cursor, VS Code y Gemini CLI.
-- Go 1.27.3 o más nuevo, para compilar el servidor (`go.mod`).
+- Go 1.27.5 o más nuevo, para compilar el servidor (`go.mod`).
 - Para `query`, `check` y `code fields`: una base MySQL o SQLite.
 - Para `page` y `check`: Google Chrome con la extensión Claude in Chrome y una pestaña abierta en la aplicación que pruebas.
 - Para `code`: las carpetas del código de la aplicación (un backend Laravel y un front Vue para `map`, `map_back`, `flows` y `cases`).

@@ -1,6 +1,6 @@
 module github.com/partprogramming09/webscope
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/go-sql-driver/mysql v1.10.1
