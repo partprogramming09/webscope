@@ -2,6 +2,14 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.58 — 2026-12-22
+
+**The server is built with Go 1.27.5, which fixes five known vulnerabilities of the standard library.**
+
+- **Go 1.27.5 (`go.mod`).** `govulncheck` found five vulnerabilities of Go 1.27.3 that the code reaches: GO-2026-7052, GO-2026-7051, GO-2026-7049 and GO-2026-6859 in `net/http`, and GO-2026-7038 in `encoding/json`. Building the server now needs Go 1.27.5 or newer; a Go with the default `GOTOOLCHAIN` downloads it by itself.
+- **The wait after a click (`page.js`).** A static analyzer took the loop that waits for pending requests for an endless one, since the counter changes in the request callbacks. The loop is written another way and waits the same: up to 30 turns of 70 ms.
+- **Checked:** `govulncheck` goes from 5 to 0 vulnerabilities reached; ESLint's `no-unmodified-loop-condition`, the rule behind the warning, failed before and passes now; the whole suite with `-race`.
+
 ## 0.7.57 — 2026-12-22
 
 **`page fill` leaves no select2 menu open, and `click` no longer says that a button that disabled itself ignored the click.**

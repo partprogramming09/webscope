@@ -557,7 +557,10 @@
     const r = f();
     if (/^Failed:/.test(r)) return r;
     await sleep(400);
-    for (let i = 0; i < 30 && pending > 0; i++) await sleep(70); // a slow answer: about two more seconds
+    for (let i = 0; i < 30; i++) { // a slow answer: about two more seconds
+      if (pending <= 0) break;
+      await sleep(70);
+    }
     await sleep(150); // the screen draws the answer
     const out = [r], reqs = log.filter(e => e.i >= before.seq).map(e => e.t);
     if (reqs.length) out.push('Requests: ' + reqs.join(' | '));
