@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-26-intel] # Intel: jobs for the arm64 runners were cancelled after 15 min in the queue
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
