@@ -37,6 +37,12 @@ The `page` tests open a real Chrome: they use `WEBSCOPE_CHROME` if set, else Goo
 
 Each version `0.7.N` is one commit with the code, the `version` constant in `main.go` and a new entry at the top of `CHANGELOG.md` (it says so when what a tool prints changes). Message: `0.7.N: <what it does>`. A release is tagged `v0.7.N` on that commit.
 
+From the version after 0.7.58 on, a version that gets a release also carries its notes, in the same commit, in `docs/releases/0.7.N.md`: a short summary of the `CHANGELOG.md` entry, ending with what was not checked. Once the CI is green on `main`, that file is what gets published, unchanged:
+
+    gh release create v0.7.N --title 0.7.N --notes-file docs/releases/0.7.N.md --target <commit of the version>
+
+The notes of 0.7.58 and earlier are only on GitHub.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
