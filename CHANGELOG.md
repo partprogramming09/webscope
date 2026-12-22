@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.56 — 2026-12-21
+
+**`page` reads and fills select2 and chosen menus, the ones a Bootstrap 3 page with jQuery uses.**
+
+- **select2 with remote data (`page.js`).** Its options exist only while the menu is open, so `options` gave only the placeholder and `fill` answered `no option`. Now both open the menu, type in its search box, wait for the server and read the rows; `fill` chooses the row as a click does (exact text, its first line, or the only row that contains it; two that fit are not guessed), and says so if the menu did not keep the choice.
+- **chosen.** It hides its `<select>`, so `state`, `find` and `fill` did not see the field. Now it is listed by its label, and its box is redrawn after `fill`.
+- **Multiple menus.** `fill` on a multiple select2 answered `ok` and removed what was already chosen; now it adds, as in Vuetify, and `state` shows every chosen option. A plain `<select multiple>` is still replaced.
+- **What a client may notice.** `state` lists chosen fields and no longer lists the inner boxes of either library as fields or buttons; `options` may end in `(the menu says "…")`; a multiple `<select>` shows all its chosen options, separated by commas.
+- **Checked:** 57 steps in a real Chrome with the published files of select2 4.0.0, 4.0.3 and 4.1.0-rc.0, chosen 1.8.2, Bootstrap 3.3.7 and jQuery 3.1.1: local, remote, multiple, empty, disabled, paged and failing menus, a minimum of characters, rows drawn by a template, two rows with the same text, `selectOnClose`, a validator's message between the select and its box, and a menu inside a modal. Not checked: a real project's screen. Known limits: choosing an option already in the `<select>` fires `change` but not `select2:select`; select2 4.0.0 hides a server error and searches for ever, so the answer is `still searching after 10 s`.
+
 ## 0.7.55 — 2026-12-21
 
 **`code contract` compares each text rule's `max:` with the size of its column (`limits`), on Laravel with MySQL.**

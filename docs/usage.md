@@ -44,7 +44,7 @@ Run `page(help)` first: it is an index of four topics (`screen`, `network`, `aud
 
 `upload` also runs as a step of `batch` (fill, upload, click in one call). When the helper cannot load, the answer says why: the page's Content-Security-Policy (with its directive; `page(load)` would fail the same way) or no answer from the listener (the port changes after a restart).
 
-Not covered: `v-combobox`, date pickers, menus of other libraries, pages whose Content-Security-Policy blocks the helper. If the screen shows the login, stop and ask the user for the session; never type credentials. Use one Chrome agent at a time.
+Not covered: `v-combobox`, date pickers, menus of other libraries than Vuetify, select2 and chosen, pages whose Content-Security-Policy blocks the helper. If the screen shows the login, stop and ask the user for the session; never type credentials. Use one Chrome agent at a time.
 
 ### `check(sent, table, where, map, after?, at?, tenant?)`
 
