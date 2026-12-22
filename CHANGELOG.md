@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.57 — 2026-12-22
+
+**`page fill` leaves no select2 menu open, and `click` no longer says that a button that disabled itself ignored the click.**
+
+- **select2 on a page that opens it on focus (`page.js`).** Seen on a real project's screen: after `fill` of a select2 with local data the answer was `ok` and the value was right, but its menu stayed open over the form. That page opens every single select2 when it gets the focus (a common jQuery snippet, so that Tab opens it), and `fill` focused the hidden `<select>`. Now `fill` does not focus a select2's `<select>`, which a user never focuses either.
+- **A button that disables itself (`page.js`).** On the same screen an Edit button unlocks the form and disables itself; `click` answered `it is disabled: the app ignores a click on it`, though the form was unlocked, because it looked after the click. Now it looks before.
+- **What a client may notice.** That note appears only for a button that was disabled before the click. A select2 with local data no longer receives `focus` and `blur` on its `<select>` when it is filled.
+- **Checked:** two Chrome tests that failed before: a page that opens its select2 on focus, with select2 4.0.3 and 4.1.0-rc.0 (4.0.0 did not fail), and a button that disables itself, clicked twice; the whole suite with `-race`. On the real screen (select2 4.1.0-rc.0), nothing saved: two remote menus and a local one filled with none left open, and both answers of the button. chosen 1.8.2 was tried there with 0.7.56, single and multiple, only on two fields added to the page by JavaScript. Not checked: chosen on a project's own screen. `tools/list` is still 2132 bytes.
+
 ## 0.7.56 — 2026-12-21
 
 **`page` reads and fills select2 and chosen menus, the ones a Bootstrap 3 page with jQuery uses.**

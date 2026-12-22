@@ -469,7 +469,7 @@
   };
 
   const setValue = async (e, v) => {
-    e.focus();
+    if (!isSelect2(e)) e.focus(); // a page may open a select2 when it gets the focus, and nothing would close it
     if (e.closest(MENU)) return choose(e, v);
     if (e.isContentEditable) { // a rich-text editor has no value setter: select its content and insert the text, as typing would
       const r = document.createRange();
@@ -631,8 +631,9 @@
     } else return fail('click needs text, selector or ref');
     if (!els.length) return fail('nothing to click for "' + (a.selector || a.text) + '". Buttons here: ' + [...new Set(all(CLICKABLE).filter(textOf).map((e, i) => ({ t: textOf(e), i, r: rank(e) })).sort((x, y) => x.r - y.r || x.i - y.i).map(x => x.t))].slice(0, 12).join(' | '));
     lastClick = { el: els[0], inDialog: !!els[0].closest('[role=dialog],dialog[open]') };
+    const off = disabled(els[0]); // asked before the click: a button may disable itself when it works
     els[0].click();
-    return 'clicked ' + describe(els[0]) + (disabled(els[0]) ? ' (it is disabled: the app ignores a click on it)' : '');
+    return 'clicked ' + describe(els[0]) + (off ? ' (it is disabled: the app ignores a click on it)' : '');
   };
 
   const pressOnce = a => {

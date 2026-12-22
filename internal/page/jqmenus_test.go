@@ -53,6 +53,8 @@ $('#cl').select2(Object.assign(remote('/remote'),{selectOnClose:true}));$('#va')
 $('#ch,#cm,#ve').chosen();$('#va,#ch').after('<label class=error>Required</label>'); // where jQuery Validate puts its message
 $('#mo').select2(Object.assign(remote('/remote'),{dropdownParent:$('#md')}));
 $('select').on('change',function(){heard.push(this.id+':change')}).on('select2:select',function(e){heard.push(this.id+':select '+e.params.data.id)});
+// a page may open a select2 when it gets the focus, so that Tab opens it
+$(document).on('focus','.select2.select2-container',function(e){if(window.openOnFocus&&e.originalEvent&&$(this).find('.select2-selection--single').length)$(this).siblings('#lo,#re').filter((i,x)=>$(x).next()[0]===this).select2('open')});
 const pend=[],_ap=document.head.appendChild.bind(document.head);document.head.appendChild=e=>{if(e.tagName==='SCRIPT')pend.push(new Promise(r=>{e.addEventListener('load',r);e.addEventListener('error',r)}));return _ap(e)}
 const steps=JSON.parse(document.getElementById('steps').textContent),res=[];
 (async()=>{for(const s of steps){try{res.push(String(await (0,eval)("(async()=>("+s+"))()")))}catch(e){res.push('THROW '+e)}await Promise.all(pend.splice(0));await new Promise(r=>setTimeout(r,300))}out.textContent=JSON.stringify(res)})()
@@ -204,6 +206,14 @@ func TestSelect2AndChosenMenusAreReadAndFilledLikeTheirSelect(t *testing.T) {
 		{"$('#cl').val()", nil, `^9$`},
 		{"fill", jqFill("Validado", "Otro"), `^Validado: ok`},
 		{"fill", jqFill("Marcado", "uno"), `(?s)^Marcado: ok.*with an error: Marcado($|[^,])`},
+		// a page that opens its select2 on focus: filling leaves no menu open over the next field
+		{"window.openOnFocus=1,$('#lo').next().find('.select2-selection')[0].focus(),$('#lo').data('select2').isOpen()", nil, `^true$`}, // the page does open it
+		{"$('#lo').select2('close'),document.activeElement.blur(),$('.select2-container--open').length", nil, `^0$`},
+		{"fill", jqFill("Local", "uno"), `^Local: ok`},
+		{"$('#lo').val()+' '+$('.select2-container--open').length", nil, `^1 0$`},
+		{"fill", jqFill("Remoto", "Otro"), `^Remoto: ok`},
+		{"$('#re').val()+' '+$('.select2-container--open').length", nil, `^9 0$`},
+		{"window.openOnFocus=0", nil, `0`},
 		// in a Bootstrap modal
 		{"$('#md').modal('show'),1", nil, `1`},
 		{"fill", jqFill("Destino", "Otro"), `^Destino: ok`},
