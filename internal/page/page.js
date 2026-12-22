@@ -17,8 +17,15 @@
   const lower = s => norm(s).toLowerCase();
   const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…(+' + (s.length - n) + ' chars)' : s);
   const fail = m => 'Failed: ' + m;
-  const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
-  const pick = (list, sel) => (sel.includes('[tabindex="0"]') ? list.filter(clickableKept) : list);
+  const drawn = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  // boxOf is what select2 or chosen draws after a select; a validator may put its message between both
+  const boxOf = e => { let n = e.nextElementSibling; while (n && !n.matches('.select2-container,.chosen-container,select')) n = n.nextElementSibling; return n && n.tagName !== 'SELECT' ? n : null; };
+  const vis = e => drawn(e) || (e.tagName === 'SELECT' && !!boxOf(e) && drawn(boxOf(e))); // chosen hides its select: it is on the screen when its box is
+  const LIB_PART = '.select2-container input,.select2-container textarea,.chosen-container input,.select2-selection,.chosen-single'; // the parts of a menu belong to its select: not one more field or button
+  const pick = (list, sel) => {
+    const buttons = sel.includes('[tabindex="0"]');
+    return buttons || sel === FIELDS ? list.filter(e => !e.matches(LIB_PART) && (!buttons || clickableKept(e))) : list;
+  };
   const all = sel => pick([...document.querySelectorAll(sel)].filter(vis), sel);
   const kind = v => '[' + Object.prototype.toString.call(v).slice(8, -1) + ']';
   const textOf = e => norm(e.innerText || e.value || e.getAttribute('aria-label') || e.title);
@@ -153,7 +160,7 @@
   const valueOf = e => {
     if (e.isContentEditable) return e.innerText.replace(/\n$/, '');
     if (e.type === 'checkbox' || e.type === 'radio') return e.checked ? 'on' : 'off';
-    if (e.tagName === 'SELECT') return norm(e.selectedOptions[0] && e.selectedOptions[0].text);
+    if (e.tagName === 'SELECT') return [...e.selectedOptions].map(o => norm(o.text)).join(', ');
     return e.value;
   };
   const texts = sel => [...new Set(all(sel).map(e => norm(e.innerText)).filter(Boolean))];
@@ -264,7 +271,7 @@
     const css = /^css:(.+)$/.exec(name);
     if (css) { // a CSS selector (an attribute such as [data-variacion="3"]): the fields it matches, first one filled
       let hit = [];
-      try { hit = all(css[1]).filter(x => x.matches(FIELDS)); } catch (x) { /* a bad selector matches nothing */ }
+      try { hit = [...document.querySelectorAll(css[1])].filter(x => vis(x) && x.matches(FIELDS)); } catch (x) { /* a bad selector matches nothing */ }
       return { e: hit[0], found: hit };
     }
     const found = findFields(name);
@@ -316,11 +323,74 @@
     await sleep(300);
     return text;
   };
+  // select2 keeps a select and draws its menu apart; with remote data the options exist only while that menu is open. Choosing there is what a user does.
+  const isSelect2 = e => e.tagName === 'SELECT' && e.classList.contains('select2-hidden-accessible');
+  const S2_NOTE = '.select2-results__message,[role=treeitem]:not([aria-selected]):not([aria-disabled]):not(.load-more)'; // 4.0.0 draws a message as one more row, with no class of its own
+  const s2Rows = () => [...document.querySelectorAll('.select2-container--open .select2-results__option')].filter(r => drawn(r) && !r.matches('[role=group],.loading-results,.load-more,.select2-results__option--load-more,' + S2_NOTE));
+  const s2Unmark = () => document.querySelectorAll('.select2-results__option--highlighted').forEach(r => r.classList.remove('select2-results__option--highlighted')); // with selectOnClose, closing chooses the highlighted row
+  const s2Close = async () => {
+    s2Unmark();
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    for (let i = 0; i < 14 && document.querySelector('.select2-container--open'); i++) await sleep(70);
+  };
+  // s2Search opens the menu of e, types text and waits until the list stands still. It leaves the menu open.
+  const s2Search = async (e, text) => {
+    await s2Close();
+    const box = boxOf(e) && boxOf(e).querySelector('.select2-selection');
+    if (!box) throw new Error('its select2 menu was not found');
+    ['mousedown', 'mouseup', 'click'].forEach(t => box.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })));
+    const input = document.querySelector('.select2-container--open .select2-search__field');
+    if (!document.querySelector('.select2-container--open')) throw new Error('its menu did not open: it may be disabled');
+    if (text && input) { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); }
+    let last = null, still = 0;
+    for (let i = 0; i < 140; i++) { // about 10 s: a remote list waits for the user to stop typing and then for the server
+      await sleep(70);
+      const rows = s2Rows(), now = rows.map(textOf).join('\n');
+      const busy = document.querySelector('.select2-container--open .loading-results');
+      still = busy || now !== last ? 0 : still + 1;
+      last = now;
+      if (still > 11) return rows;
+    }
+    await s2Close();
+    throw new Error('its menu was still searching after 10 s');
+  };
+  const s2Message = () => { const m = [...document.querySelectorAll('.select2-container--open .select2-results__option')].find(x => x.matches(S2_NOTE)); return m ? textOf(m) : ''; };
+  const s2Choose = async (e, v) => {
+    const want = lower(v), seen = new Set();
+    const match = rows => { // the whole text, else the first line, else the rows that contain it
+      const free = rows.filter(r => r.getAttribute('aria-disabled') !== 'true');
+      return [r => lower(textOf(r)) === want, r => lower(r.innerText.split('\n')[0]) === want, r => lower(textOf(r)).includes(want)].map(f => free.filter(f)).find(l => l.length) || [];
+    };
+    let hits = [], note = '';
+    for (const text of new Set([String(v).trim(), String(v).trim().split(/\s+/)[0]])) { // a server that finds nothing for the whole text may find its first word
+      const rows = await s2Search(e, text);
+      rows.forEach(r => seen.add(textOf(r)));
+      hits = match(rows);
+      note = s2Message();
+      if (rows.length) break;
+    }
+    const hit = hits[0], some = hits.slice(0, 5).map(textOf).join(' | ');
+    if (hits.length > 1) { await s2Close(); throw new Error('"' + v + '" fits several options: ' + some); } // none is guessed
+    if (!hit) { await s2Close(); throw new Error('no option "' + v + '" among ' + seen.size + ' seen: ' + [...seen].slice(0, 5).join(' | ') + (note ? ' (the menu says "' + clip(note, 80) + '")' : '')); }
+    const before = [...e.selectedOptions], had = hit.matches('.select2-results__option--selected') || (hit.getAttribute('aria-selected') === 'true' && !hit.matches('.select2-results__option--selectable')); // 4.1 also puts aria-selected on the row it highlights
+    s2Unmark();
+    if (!had) hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window })); // one already chosen is left alone: a click would take it out
+    await sleep(100);
+    await s2Close();
+    if (!had && ![...e.selectedOptions].some(o => !before.includes(o))) throw new Error('the menu did not keep "' + v + '"');
+  };
   // listOptions is the text of the choices of a field: all of a native select; of a menu, the rows seen while it scrolls (and, in an autocomplete, searching match), until max rows contain match.
   const optionCache = new WeakMap(); // the whole list of a menu that was read to its end, by field, for OPTION_TTL ms
   const OPTION_TTL = 120000;
   const listOptions = async (e, match, max, fresh) => {
     const want = lower(match || ''), keep = l => l.filter(s => lower(s).includes(want));
+    if (isSelect2(e)) {
+      const rows = (await s2Search(e, match ? String(match) : '')).map(textOf), note = rows.length ? '' : s2Message();
+      const searched = !!document.querySelector('.select2-container--open .select2-search__field'); // the menu did the search: a server may find a row by something it does not show
+      const more = !!document.querySelector('.select2-container--open .select2-results :is(.load-more,.select2-results__option--load-more)');
+      await s2Close();
+      return { list: searched ? rows : keep(rows), whole: !more, note };
+    }
     if (e.tagName === 'SELECT') return { list: [...e.options].map(o => norm(o.text)).filter(s => lower(s).includes(want)), whole: true };
     if (!e.closest(MENU)) throw new Error('is not a select or a menu');
     const field = e.closest('.v-field'), late = !!e.closest('.v-autocomplete,.v-combobox');
@@ -341,7 +411,7 @@
     }
     const seen = new Set();
     let end = 0, topped = null, whole = false, factor = 0.6;
-    const drawn = l => [...l.querySelectorAll('.v-list-item')].filter(vis).map(r => norm(r.innerText.split('\n')[0]));
+    const drawnRows = l => [...l.querySelectorAll('.v-list-item')].filter(vis).map(r => norm(r.innerText.split('\n')[0]));
     let scrolled = false;
     for (let i = 0; i < 400 && keep([...seen]).length < max; i++) { // shortcut: 400 steps at most, as fill
       await sleep(scrolled ? 0 : 70); // once scrolling, each step already waited for the page to draw
@@ -353,11 +423,11 @@
       if (list.scrollTop + list.clientHeight >= list.scrollHeight - 2) { if (++end > 2) { whole = true; break; } }
       else {
         const r = [...list.querySelectorAll('.v-list-item')].filter(vis), span = r.length > 1 ? r[r.length - 1].getBoundingClientRect().bottom - r[0].getBoundingClientRect().top : 0;
-        const before = drawn(list), step = Math.max(list.clientHeight * 0.8, span * factor); // the rows already drawn reach beyond the box
+        const before = drawnRows(list), step = Math.max(list.clientHeight * 0.8, span * factor); // the rows already drawn reach beyond the box
         list.scrollTop += step;
         scrolled = true;
-        for (let w = 0; w < 30 && drawn(list)[0] === before[0]; w++) await sleep(16); // the page draws the new rows a moment after the scroll
-        const now = drawn(list), common = now.filter(s => before.includes(s)).length;
+        for (let w = 0; w < 30 && drawnRows(list)[0] === before[0]; w++) await sleep(16); // the page draws the new rows a moment after the scroll
+        const now = drawnRows(list), common = now.filter(s => before.includes(s)).length;
         now.forEach(s => seen.add(s));
         if (now.length && before.length && !common) { list.scrollTop -= step / 2; factor = Math.max(factor / 2, 0.1); } // no row in common: some may have been missed, go back half and take smaller steps
         else if (common * 2 >= now.length) factor = Math.min(factor * 1.2, 0.9); // half the rows were already seen: a longer step still leaves none out
@@ -378,7 +448,7 @@
     const list = got.list;
     const tail = got.whole ? (list.length > max ? ' (… ' + (list.length - max) + ' more: narrow with match, or raise max)' : '') : ' (… may have more: narrow with match, or raise max)'; // no count unless the list was seen to its end
     const old = got.age === undefined ? '' : ' (read ' + got.age + ' s ago: fresh:true reads it again)';
-    return a.field + ': ' + (list.slice(0, max).join(' | ') || '(none)') + tail + old;
+    return a.field + ': ' + (list.slice(0, max).join(' | ') || '(none)') + (got.note ? ' (the menu says "' + clip(got.note, 80) + '")' : '') + tail + old;
   };
 
   // batch runs the steps one after the other and gives their answers numbered; a failed step stops the rest unless keepGoing, and none starts after 38 s (javascript_tool gives about 45 s).
@@ -415,15 +485,18 @@
       if (e.checked !== want) e.click();
     } else {
       if (e.tagName === 'SELECT') {
-        const o = [...e.options].find(o => o.value === String(v) || norm(o.text) === norm(v));
+        const o = [...e.options].find(o => o.value === String(v) || norm(o.text) === norm(v)), menu = isSelect2(e) || !drawn(e);
+        if (!o && isSelect2(e) && norm(v)) return s2Choose(e, v);
         if (!o) throw new Error('no option "' + v + '" among ' + e.options.length + ' seen: ' + [...e.options].slice(0, 5).map(o => norm(o.text)).join(' | '));
-        e.value = o.value;
+        if (e.multiple && menu) o.selected = true; // as in the other menus, choosing adds
+        else e.value = o.value;
       } else {
         const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, String(v)); // the setter the framework listens to
       }
       e.dispatchEvent(new Event('input', { bubbles: true }));
       e.dispatchEvent(new Event('change', { bubbles: true }));
+      if (e.tagName === 'SELECT' && !drawn(e)) e.dispatchEvent(new Event('chosen:updated')); // chosen redraws its box only when told
     }
     e.blur();
   };
@@ -461,7 +534,7 @@
   const formState = () => {
     const root = all('[role=dialog],dialog[open]')[0] || document;
     const save = [...root.querySelectorAll(CLICKABLE)].filter(e => vis(e) && clickableKept(e) && SAVE.test(textOf(e)) && !e.closest('nav,aside,header,[role=navigation],.v-navigation-drawer,.v-app-bar,.v-toolbar'))[0];
-    const bad = [...root.querySelectorAll(FIELDS)].filter(e => vis(e) && (e.getAttribute('aria-invalid') === 'true' || e.closest('.v-input--error,.is-invalid,.has-error')));
+    const bad = pick([...root.querySelectorAll(FIELDS)], FIELDS).filter(e => vis(e) && (e.getAttribute('aria-invalid') === 'true' || e.closest('.v-input--error,.is-invalid,.has-error')));
     const errs = bad.map(e => {
       const box = e.closest('.v-input,.v-field,.form-group') || e.parentElement, m = box && box.querySelector(ERRORS);
       return (labelOf(e) || '(no label)') + (m && norm(m.textContent) ? ' (' + clip(norm(m.textContent), 60) + ')' : '');
