@@ -49,6 +49,7 @@ Not covered: `v-combobox`, date pickers, menus of other libraries than Vuetify, 
 ### `check(sent, table, where, map, after?, at?, tenant?)`
 
 - `sent` is a request `page` captured (`POST /api/quotes`); `where` picks one row; `map` says which column holds each sent field.
+- Without `map` (and with `sent` and `table`) nothing is compared: the answer lists the sent fields and the columns and proposes a map, from the names both sides share and, on Laravel, from the Resources and the saving code the route's controller reaches. Look at it, then call again with it.
 - `after` and `at` add what the screen read back (a later `GET` and the path of the object in its answer).
 - The answer is counts plus one line per field that differs. `empty~`, `unread~` and `space~` are equivalent or unknown, not equal and not different.
 - A sent body cut when captured is refused. A read (`after`) cut when captured is not compared: the answer says `read NOT VERIFIED` and compares sent against stored only.
