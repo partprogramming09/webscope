@@ -4,19 +4,45 @@
 
 [English](README.md)
 
-Un servidor MCP que deja a un agente de IA probar una aplicación web y entender sus datos y su código gastando muy pocas fichas. Lee tu base de datos, mira y maneja una pantalla en tu Chrome, comprueba que lo que una pantalla envió es lo que quedó guardado y lee el código del proyecto. Un solo binario de Go, cuatro herramientas, y nunca escribe en tu base de datos.
+Un servidor MCP que deja a un agente de IA probar una aplicación web y entender sus datos y su código gastando muy pocas fichas. Lee tu base de datos, mira y maneja una pantalla en tu navegador, comprueba que lo que una pantalla envió es lo que quedó guardado y lee el código del proyecto. Un solo binario de Go, cuatro herramientas, y nunca escribe en tu base de datos.
 
 ## Por qué sirve
 
 Cuando le pides a un agente «prueba la pantalla de cotizaciones», lo caro no es pensar: es leer. Páginas enteras de HTML, cientos de filas de una tabla, la salida de un `grep` sobre un backend. webscope responde con texto corto, acotado y estructurado, así que el agente puede hacer la vuelta entera (mirar la pantalla, llenarla, guardar, ver qué se guardó, ver qué más cambió) en pocas llamadas.
 
-Funciona con cualquier aplicación web y cualquier base MySQL o SQLite. Se construyó contra una aplicación real Laravel + Vue y su versión anterior en PHP, así que algunas piezas están atadas a un stack: `map`, `map_back`, `contract`, `flows` y `cases` a las rutas de Laravel y los módulos de Vue, y `legacy` a PHP antiguo con el SQL dentro del archivo y llamadas jQuery. El resto es genérico.
+Funciona con cualquier aplicación web y cualquier base MySQL, SQLite, PostgreSQL o SQL Server. Se construyó contra una aplicación real Laravel + Vue y su versión anterior en PHP, y ahí es donde `code` sigue viendo más; también lee otros stacks, que están en [Qué funciona hoy](#qué-funciona-hoy).
 
 ## Cómo funciona
 
 1. Tu agente (Claude Code, o cualquier cliente MCP) arranca webscope como un programa local y habla con él por stdio.
-2. webscope responde desde tres sitios: tu base de datos (solo lectura), tu Chrome (le da al agente un fragmento corto de JavaScript para que lo ejecute; no maneja el navegador por sí mismo) y las carpetas del código de tu proyecto (solo lectura).
+2. webscope responde desde tres sitios: tu base de datos (solo lectura), tu navegador (le da al agente un fragmento corto de JavaScript para que lo ejecute; no maneja el navegador por sí mismo) y las carpetas del código de tu proyecto (solo lectura).
 3. Cada respuesta es corta y dice lo que dejó fuera. El agente decide qué significan los hallazgos; webscope solo informa de hechos que puede comprobar.
+
+```mermaid
+flowchart LR
+  A[Agente de IA] -->|MCP stdio| W[webscope]
+  W -->|solo lectura| D[(Base de datos)]
+  W -->|lee archivos| C[Código del backend, del front y antiguo]
+  W -->|fragmento de JavaScript| A
+  A -->|lo ejecuta| B[Pestaña de Chrome o de Orca]
+  B -->|peticiones capturadas| L[Receptor local 127.0.0.1]
+  L --> W
+```
+
+## Qué funciona hoy
+
+| Parte | Funciona con | Comprobado en |
+|---|---|---|
+| `query`, `check` | MySQL, SQLite, PostgreSQL, SQL Server | Sus pruebas, que en la CI usan servidores PostgreSQL y SQL Server; MySQL en una aplicación real |
+| `page` en Chrome | Cualquier aplicación web, con la extensión Claude in Chrome | Una aplicación real y páginas de prueba |
+| `page` en el navegador de Orca | Cualquier aplicación web, con un comando a mano por acción ([cómo](#usar-el-navegador-de-orca)) | Una página de prueba |
+| `code map`, `map_back`, `contract`, `flows`, `cases` | Laravel con módulos de Vue | Una aplicación real |
+| Las mismas cinco | Backends: Laravel estándar, Express, Nest, Django, FastAPI, ASP.NET, Spring. Fronts: Vue estándar, React, Next, Nuxt, Angular, plantillas del servidor | Solo proyectos pequeños de prueba |
+| `code access` | Laravel | Una aplicación real |
+| `code legacy` | PHP antiguo con el SQL dentro del archivo y llamadas jQuery | Una aplicación real |
+| Lo que responde un endpoint contra los tipos del front | No está hecho | |
+
+Fuera de Laravel, `map_back` nombra la ruta, quién la atiende y las tablas de los ORM comunes, pero no el servicio. Fuera de los módulos de Vue (`src/modules`), `flows` y `cases` listan menos cosas: los botones, campos y permisos de una pantalla solo se leen ahí. Con cualquier otro stack, `code` busca por texto y dice que su respuesta es una estimación. El stack se detecta por los archivos del proyecto; `WEBSCOPE_STACK=<backend>/<front>` (por ejemplo `express/react`) lo fija a mano, y `code(doctor)` dice cuál está en uso.
 
 ## Qué le puedes pedir a tu agente
 
@@ -30,15 +56,16 @@ Con el servidor registrado, pide en palabras normales:
 - «¿Qué endpoint, controlador y tabla usa esta pantalla, y manda lo que el endpoint valida?» (`code map_back`, `code contract`)
 - «¿La pantalla nueva envía y recibe los mismos campos que la vieja?» (`page shape`, `page parity`)
 - «¿Cuáles son los flujos de este módulo, qué debo probar y la migración conserva lo que hacía el sistema viejo?» (`code flows`, `code cases` y «Migrar un módulo», abajo)
+- «¿Qué endpoints de este módulo no piden ningún permiso, aunque la pantalla esconda el botón?» (`code access`, Laravel)
 
 ## Las cuatro herramientas
 
 | Herramienta | En una línea | Necesita |
 |---|---|---|
 | `query` | Una sentencia SQL de solo lectura; la respuesta es una tabla corta. | `WEBSCOPE_DB_URL` |
-| `page` | Leer, llenar y pulsar en una pantalla de tu Chrome, ver las peticiones que envió, forzar un error HTTP, auditarla y comparar una pantalla vieja con una nueva. | Claude in Chrome y `WEBSCOPE_APP_URL` |
+| `page` | Leer, llenar y pulsar en una pantalla de tu navegador, ver las peticiones que envió, forzar un error HTTP, auditarla y comparar una pantalla vieja con una nueva. | `WEBSCOPE_APP_URL` y Claude in Chrome (u Orca) |
 | `check` | Para una fila guardada: lo que envió la pantalla, lo que guardó la base y lo que la pantalla volvió a leer. Solo las diferencias. | `page` y la base |
-| `code` | La ficha de una tabla, quién usa una columna, las rutas y llamadas de una pantalla, qué cambió una acción, los flujos y casos de prueba de un módulo, y qué llama y escribe un módulo PHP antiguo. | `WEBSCOPE_BACKEND`, `WEBSCOPE_FRONT`, `WEBSCOPE_LEGACY` |
+| `code` | La ficha de una tabla, quién usa una columna, las rutas y llamadas de una pantalla, qué cambió una acción, los flujos y casos de prueba de un módulo, el login y el permiso de cada endpoint, y qué llama y escribe un módulo PHP antiguo. | `WEBSCOPE_BACKEND`, `WEBSCOPE_FRONT`, `WEBSCOPE_LEGACY` |
 
 Una sesión típica, en el orden que mejor funciona:
 
@@ -56,9 +83,9 @@ Una sesión típica, en el orden que mejor funciona:
 
 - Un cliente MCP. Los pasos de abajo usan Claude Code; [docs/install.md](docs/install.md) (en inglés) cubre Codex, Cursor, VS Code y Gemini CLI.
 - Go 1.27.5 o más nuevo, para compilar el servidor (`go.mod`).
-- Para `query`, `check` y `code fields`: una base MySQL o SQLite.
-- Para `page` y `check`: Google Chrome con la extensión Claude in Chrome y una pestaña abierta en la aplicación que pruebas.
-- Para `code`: las carpetas del código de la aplicación (un backend Laravel y un front Vue para `map`, `map_back`, `flows` y `cases`).
+- Para `query`, `check` y `code fields`: una base MySQL, SQLite, PostgreSQL o SQL Server (`sqlserver://user:password@host:1433?database=db`).
+- Para `page` y `check`: Google Chrome con la extensión Claude in Chrome, o el navegador de Orca, y una pestaña abierta en la aplicación que pruebas.
+- Para `code`: las carpetas del código de la aplicación, en uno de los stacks de [Qué funciona hoy](#qué-funciona-hoy).
 
 ### Instalar como plugin de Claude Code
 
@@ -79,6 +106,8 @@ Después, `/plugin configure webscope@webscope` pide la URL de la base (se guard
 
 Para empezar solo hace falta `WEBSCOPE_DB_URL` (`query`); cada una de las otras variables enciende una herramienta más. Todas, con lo que hace cada una, están en [docs/reference.md](docs/reference.md#environment-variables) (en inglés).
 
+Aplicaciones con varios clientes: `tenant` en `query`, `check` y `code` llega a la base de un cliente con Hyn Tenancy, stancl/tenancy (las reconoce por sus tablas) o una base por cliente (`{tenant}` en `WEBSCOPE_DB_URL`); `code(doctor)` dice cuál ve. Detalle en [docs/reference.md](docs/reference.md#the-query-tool) (en inglés).
+
 ### Comprobar que funciona
 
 Reconecta con `/mcp` (el cliente conectado sigue hablando con el proceso viejo) y pide al agente `query` con `SELECT 1` y `page(help)`.
@@ -94,9 +123,18 @@ La descripción de cada herramienta dice para qué sirve, cuándo conviene otra 
 
 Las reglas completas están en [docs/module-testing.md](docs/module-testing.md#cost).
 
+### Usar el navegador de Orca
+
+`page` está hecho para Claude in Chrome. En el navegador de [Orca](https://github.com/stablyai/orca) los mismos fragmentos funcionan con dos cambios:
+
+1. Pide cada acción de `page` con `await: false` en sus `args`; Orca rechaza un fragmento que empieza por `await`.
+2. Ejecuta lo que devuelve `page` con `orca eval --page <browserPageId> --expression '<fragmento>' --json`.
+
+webscope no arranca ni maneja Orca: el agente ejecuta cada comando. Una página cuya política de seguridad de contenido bloquea las conexiones a `127.0.0.1` no puede enviar sus peticiones a webscope.
+
 ## Qué garantiza
 
-- **Nunca escribe en la base.** `query` es de solo lectura dos veces (una comprobación de la sentencia y una sesión de solo lectura); `check`, `code` y `snap` solo leen.
+- **Nunca escribe en la base.** `query` es de solo lectura dos veces (una comprobación de la sentencia y una sesión de solo lectura); `check`, `code` y `snap` solo leen. SQL Server no tiene sesión de solo lectura, así que ahí la segunda capa es el usuario: pon en la URL uno que solo tenga `db_datareader` (`doctor` avisa si puede escribir).
 - **Las escrituras pasan solo por la pantalla**, con tu aprobación, en filas con el prefijo `ZZ_`. La limpieza también se hace por la pantalla.
 - **Las respuestas son pequeñas y dicen lo que dejaron fuera**: 50 filas (como mucho 500), 200 caracteres por celda, 8000 bytes por respuesta. La lista de herramientas que carga el agente se mantiene por debajo de 2300 bytes (lo comprueba un test).
 - **`page` es local**: un servidor en `127.0.0.1` con puerto y token aleatorios, que solo responde al origen de tu aplicación.

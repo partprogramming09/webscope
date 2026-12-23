@@ -4,19 +4,45 @@
 
 [Español](README.es.md)
 
-An MCP server that lets an AI agent test a web application and understand its data and code while spending very few tokens. It reads your database, looks at and drives a screen in your Chrome, checks that what a screen sent is what ended up saved, and reads the project's code. One Go binary, four tools, and it never writes to your database.
+An MCP server that lets an AI agent test a web application and understand its data and code while spending very few tokens. It reads your database, looks at and drives a screen in your browser, checks that what a screen sent is what ended up saved, and reads the project's code. One Go binary, four tools, and it never writes to your database.
 
 ## Why it is useful
 
 When you ask an agent to «test the quotes screen», the expensive part is not thinking: it is reading. Whole pages of HTML, hundreds of table rows, the output of a `grep` over a backend. webscope answers with short, capped, structured text instead, so the agent can do the whole round (look at the screen, fill it, save, see what was stored, see what else changed) in a handful of calls.
 
-It works on any web app and any MySQL, SQLite, PostgreSQL or SQL Server database. It was built against a real Laravel + Vue application and its older PHP version, so some pieces are tied to a stack: `map`, `map_back`, `contract`, `flows`, `cases` and `access` to Laravel routes and Vue modules, and `legacy` to legacy PHP with the SQL inside the file and jQuery calls. The rest is generic.
+It works on any web app and any MySQL, SQLite, PostgreSQL or SQL Server database. It was built against a real Laravel + Vue application and its older PHP version, and that is still where `code` sees the most; it also reads other stacks, listed in [What works today](#what-works-today).
 
 ## How it works
 
 1. Your agent (Claude Code, or any MCP client) starts webscope as a local program and talks to it over stdio.
-2. webscope answers from three places: your database (read-only), your Chrome (it hands the agent a short JavaScript snippet to run; it does not drive the browser itself) and the folders of your project's code (read-only).
+2. webscope answers from three places: your database (read-only), your browser (it hands the agent a short JavaScript snippet to run; it does not drive the browser itself) and the folders of your project's code (read-only).
 3. Every answer is short and says what it left out. The agent decides what the findings mean; webscope only reports facts it can check.
+
+```mermaid
+flowchart LR
+  A[AI agent] -->|MCP stdio| W[webscope]
+  W -->|read-only| D[(Database)]
+  W -->|reads files| C[Backend, front and legacy code]
+  W -->|JavaScript snippet| A
+  A -->|runs it| B[Chrome or Orca tab]
+  B -->|captured requests| L[Local listener 127.0.0.1]
+  L --> W
+```
+
+## What works today
+
+| Part | Works with | Checked on |
+|---|---|---|
+| `query`, `check` | MySQL, SQLite, PostgreSQL, SQL Server | Its test suite, which runs PostgreSQL and SQL Server servers in CI; MySQL on a real application |
+| `page` in Chrome | Any web app, with the Claude in Chrome extension | A real application and test pages |
+| `page` in Orca's browser | Any web app, one command by hand per action ([how](#using-orcas-browser)) | A test page |
+| `code map`, `map_back`, `contract`, `flows`, `cases` | Laravel with Vue modules | A real application |
+| The same five | Backends: standard Laravel, Express, Nest, Django, FastAPI, ASP.NET, Spring. Fronts: standard Vue, React, Next, Nuxt, Angular, server-rendered templates | Small test projects only |
+| `code access` | Laravel | A real application |
+| `code legacy` | Older PHP with the SQL inside the file and jQuery calls | A real application |
+| What an endpoint answers against the types of the front | Not built | |
+
+Outside Laravel, `map_back` names the route, its handler and the tables of the common ORMs, but not the service. Outside Vue modules (`src/modules`), `flows` and `cases` list fewer things: the buttons, fields and permissions of a screen are read only there. For any other stack `code` searches by text and says its answer is an estimate. The stack is detected from the project's files; `WEBSCOPE_STACK=<backend>/<front>` (for example `express/react`) sets it by hand, and `code(doctor)` says which one is in use.
 
 ## What you can ask your agent
 
@@ -37,9 +63,9 @@ With the server registered, ask in plain words:
 | Tool | In one line | It needs |
 |---|---|---|
 | `query` | One read-only SQL statement; the answer is a short table. | `WEBSCOPE_DB_URL` |
-| `page` | Read, fill and click a screen in your Chrome, see the requests it sent, force an HTTP error, audit it, and compare an old screen and a new one. | Claude in Chrome and `WEBSCOPE_APP_URL` |
+| `page` | Read, fill and click a screen in your browser, see the requests it sent, force an HTTP error, audit it, and compare an old screen and a new one. | `WEBSCOPE_APP_URL` and Claude in Chrome (or Orca) |
 | `check` | For one saved row: what the screen sent, what the database stored, what the screen read back. Only the differences. | `page` and the database |
-| `code` | The sheet of a table, who uses a column, the routes and calls of a screen, what an action changed, the flows and test cases of a module, and what a legacy PHP module calls and writes. | `WEBSCOPE_BACKEND`, `WEBSCOPE_FRONT`, `WEBSCOPE_LEGACY` |
+| `code` | The sheet of a table, who uses a column, the routes and calls of a screen, what an action changed, the flows and test cases of a module, the login and permission of each endpoint, and what a legacy PHP module calls and writes. | `WEBSCOPE_BACKEND`, `WEBSCOPE_FRONT`, `WEBSCOPE_LEGACY` |
 
 A typical session, in the order that works best:
 
@@ -58,8 +84,8 @@ A typical session, in the order that works best:
 - An MCP client. The steps below use Claude Code; [docs/install.md](docs/install.md) covers Codex, Cursor, VS Code and Gemini CLI.
 - Go 1.27.5 or newer, to build the server (`go.mod`).
 - For `query`, `check` and `code fields`: a MySQL, SQLite, PostgreSQL or SQL Server database (`sqlserver://user:password@host:1433?database=db`).
-- For `page` and `check`: Google Chrome with the Claude in Chrome extension and a tab open on the app you test.
-- For `code`: the source folders of the app (a Laravel backend and a Vue front for `map`, `map_back`, `flows` and `cases`).
+- For `page` and `check`: Google Chrome with the Claude in Chrome extension, or Orca's browser, and a tab open on the app you test.
+- For `code`: the source folders of the app, in one of the stacks of [What works today](#what-works-today).
 
 ### Install as a Claude Code plugin
 
@@ -96,6 +122,15 @@ Each tool's description says what it is for, when another tool fits better, and 
 - start a new session when the context passes about 500 k tokens.
 
 The full rules are in [docs/module-testing.md](docs/module-testing.md#cost).
+
+### Using Orca's browser
+
+Claude in Chrome is the browser `page` is made for. In [Orca](https://github.com/stablyai/orca)'s embedded browser the same snippets run with two changes:
+
+1. Ask for each `page` action with `await: false` in its `args`; Orca refuses a snippet that starts with `await`.
+2. Run what `page` returns with `orca eval --page <browserPageId> --expression '<snippet>' --json`.
+
+webscope does not start or drive Orca: the agent runs each command. A page whose content security policy blocks connections to `127.0.0.1` cannot send its requests to webscope.
 
 ## What it guarantees
 

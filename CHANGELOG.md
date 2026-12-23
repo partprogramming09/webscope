@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.64 — 2026-12-23
+
+**The README says what works today and where it was checked, in both languages, and the server's instructions name `access`.**
+
+- **README (`README.md`, `README.es.md`).** They said `map`, `contract`, `flows` and `cases` were tied to Laravel and Vue, though the code has read seven more backends and six more fronts for a while. A new table says what each part works with and whether that was seen on a real application or only on small test projects, with what is not built. There is a diagram of how the parts talk, and the steps for Orca's browser. The Spanish one also lacked `access`, PostgreSQL, SQL Server and tenants.
+- **Instructions (`main.go`).** The text a client gets on connecting listed the actions of `code` without `access`.
+- **Docs and plugin settings.** `docs/usage.md`, `docs/reference.md` and the folder settings of the plugin name the same stacks.
+- **What a client may notice.** The longer instructions. No tool answers differently.
+- **Checked:** `map`, `map_back`, `contract`, `flows` and `cases` run on ten minimal projects, one for each backend and front of the table except standard Laravel and templates, which the test suite covers. That showed that the buttons and permissions of a screen are read only from Vue modules, and the README says so. Both diagrams drawn. Not checked: the Orca steps on a real application.
+
 ## 0.7.63 — 2026-12-23
 
 **`code contract` finds the calls of every front, not only those in `.ts` and `.vue` files.**
