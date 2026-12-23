@@ -46,9 +46,12 @@ Run `page(help)` first: it is an index of four topics (`screen`, `network`, `aud
 
 Not covered: `v-combobox`, date pickers, menus of other libraries than Vuetify, select2 and chosen, pages whose Content-Security-Policy blocks the helper. If the screen shows the login, stop and ask the user for the session; never type credentials. Use one Chrome agent at a time.
 
+`click {…, times: 2}` tries a double click: with `simulate {match, status: 500, times: 2, delay: 800}` before it, nothing is saved. `payloads` also names requests that were repeated within a second and those of 2 s or more.
+
 ### `check(sent, table, where, map, after?, at?, tenant?)`
 
 - `sent` is a request `page` captured (`POST /api/quotes`); `where` picks one row; `map` says which column holds each sent field.
+- Without `map` (and with `sent` and `table`) nothing is compared: the answer lists the sent fields and the columns and proposes a map, from the names both sides share and, on Laravel, from the Resources and the saving code the route's controller reaches. Look at it, then call again with it.
 - `after` and `at` add what the screen read back (a later `GET` and the path of the object in its answer).
 - The answer is counts plus one line per field that differs. `empty~`, `unread~` and `space~` are equivalent or unknown, not equal and not different.
 - A sent body cut when captured is refused. A read (`after`) cut when captured is not compared: the answer says `read NOT VERIFIED` and compares sent against stored only.
@@ -65,6 +68,7 @@ Not covered: `v-combobox`, date pickers, menus of other libraries than Vuetify, 
 | `contract {endpoint}` | For `METHOD /path`: what each front call to it sends (object literal or TypeScript type, in snake_case when the front uses `axios-case-converter`) against the validation rules of the Laravel method (its FormRequest or an inline `validate`): sent but not in the rules, required but not sent, near names, required but optional in the front type; `incomplete` names what could not be read. With `WEBSCOPE_DB_URL` on MySQL, `limits` lists the text rules that let through more than their column holds (`table`, `tenant` and `map` are optional); without a database the rest is the same | Vue + Laravel |
 | `flows {module}` | Screens with their actions, then endpoints, controllers and tables: evidence for user stories | Vue + Laravel (`map` and `map_back` joined) |
 | `cases {module}` | The test cases of the module as a table (happy path, permission, required field, status, HTTP error, empty list), each with what runs it; it runs nothing | Vue + Laravel (built on `flows`) |
+| `access {module?}` | The login and the permission each endpoint asks for in the code, with the ones where none was seen apart; with no module, one line of counts per module. It reads code and sends nothing | Laravel (the front part, Vue) |
 | `legacy {path, module?}` | The PHP endpoints of a legacy folder with their callers and the tables their SQL writes and reads; with `module`, the tables against the new module's and the columns the legacy writes that the backend never names (inline `INSERT` and `UPDATE … SET` only) | Legacy PHP with SQL in the file and jQuery calls (`WEBSCOPE_LEGACY`) |
 | `rows {table, a, b, children?, tenant?}` | How two rows of one table differ, column by column, without a value (`a filled, b empty`, `case only`, `same number, other text`), and how many rows of other tables point at each | Any database |
 | `leftovers {table, column, prefix?, tenant?}` | How many rows of a table have a column that starts with the test prefix (`ZZ_` by default): what a test left behind, a count and no values | Any database |

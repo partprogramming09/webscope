@@ -20,7 +20,7 @@ The `page` tests open a real Chrome: they use `WEBSCOPE_CHROME` if set, else Goo
 | `internal/db` | `query`: the read-only connection, the statement check (`sqlguard.go`, safe under MySQL and SQLite rules at once) and the tenant lookup. `check` and `code` reuse it. |
 | `internal/page` | `page`: returns JavaScript snippets (`page.js`, embedded) and runs the local listener that keeps captured requests and screen shapes. Also `parity`, `download`, `verify` and the backend log reader. |
 | `internal/check` | `check`: one captured request against one stored row and, optionally, the read that followed. |
-| `internal/code` | `code`: text search over the backend (`fields`, `consumers`), snapshots, and the stack-bound readers (`laravel.go`, `vue.go`, `flows.go`, `cases.go`, `legacy.go`). The migration playbook of `code help` is `playbook-migration.md`, embedded. |
+| `internal/code` | `code`: text search over the backend (`fields`, `consumers`), snapshots, and the stack-bound readers (`laravel.go`, `vue.go`, `flows.go`, `cases.go`, `access.go`, `legacy.go`). The migration playbook of `code help` is `playbook-migration.md`, embedded. |
 | `internal/fsx` | File walking that never follows symbolic links and skips `vendor`, `node_modules`, `storage`, `.git` and `.env*`. |
 | `internal/input` | The shape of a call (action and arguments) and the answer size cap. |
 
@@ -28,7 +28,7 @@ The `page` tests open a real Chrome: they use `WEBSCOPE_CHROME` if set, else Goo
 
 - The server never writes to the database. Test writes go through the screen, on rows prefixed `ZZ_`.
 - Four tools at most. `tools/list` has a byte budget that `main_test.go` checks; every version measures it again.
-- `query` and `page` serve any project: they are tested with SQLite and with a page without Vuetify, and carry no names of a particular application. Stack-bound actions (`map`, `map_back`, `flows`, `cases`, `legacy`) each live in their own file.
+- `query` and `page` serve any project: they are tested with SQLite and with a page without Vuetify, and carry no names of a particular application. Stack-bound actions (`map`, `map_back`, `flows`, `cases`, `access`, `legacy`) each live in their own file.
 - Errors read `Failed: <what happened>. Next: <what to do>.`
 - The tool reports, the model decides: webscope labels only facts it can check itself and never blocks an action. A new action is optional: not calling it changes nothing.
 - Answers are capped and say what they left out.

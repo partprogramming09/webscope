@@ -393,3 +393,53 @@ func TestCheckPutsTheUnverifiedReadInTheFirstLinesAndDoesNotNoteItAsFullyEqual(t
 		t.Errorf("a check whose read was not compared must be noted as unsure, not as fully equal: %+v", n)
 	}
 }
+
+// TestCheckWithoutAMapProposesOne: the names both sides share, then the pairs the code gives; what is not certain is named, never put in the map.
+func TestCheckWithoutAMapProposesOne(t *testing.T) {
+	const body = `{"sub_type":"AI","office":"MIA","notes":"secret note","Note2":"z","ghost":"g"}`
+	for name, tc := range map[string]struct {
+		pairs map[string][]string
+		want  []string
+		not   []string
+	}{
+		"from the code": {map[string][]string{"sub_type": {"sub"}, "ghost": {"other_table_col"}},
+			[]string{`Proposed map: {"Note2":"note2","notes":"notes","office":"office","sub_type":"sub"}`, "Read in the backend's code: sub_type.", "No column found for: ghost"}, []string{"other_table_col", "Not certain"}},
+		"two columns are not guessed": {map[string][]string{"sub_type": {"code", "sub"}},
+			[]string{`Proposed map: {"Note2":"note2","notes":"notes","office":"office"}`, "Not certain: sub_type (code or sub)"}, []string{"No column found for: ghost, sub_type"}},
+		"the code says another column than the shared name": {map[string][]string{"office": {"code"}},
+			[]string{`Proposed map: {"Note2":"note2","notes":"notes"}`, "Not certain: office (code or office)"}, nil},
+		"no code to read": {nil,
+			[]string{`Proposed map: {"Note2":"note2","notes":"notes","office":"office"}`, "No column found for: ghost, sub_type"}, []string{"Read in the backend"}},
+	} {
+		c, p := checkSetup(t)
+		sent(p, "POST", "/api/quotes/7?x=1", body, "")
+		var asked string
+		c.Pairs = func(method, path string) map[string][]string { asked = method + " " + path; return tc.pairs }
+		out, err := run(t, c, checkArgs{Sent: "POST /quotes/7", Table: "quotes"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if asked != "POST /api/quotes/7" {
+			t.Errorf("%s: asked for %q, not for the address that was really sent", name, asked)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s lacks %q: %q", name, w, out)
+			}
+		}
+		for _, w := range append(tc.not, "secret note", "MIA") {
+			if strings.Contains(out, w) {
+				t.Errorf("%s must not say %q: %q", name, w, out)
+			}
+		}
+	}
+}
+
+func TestCheckProposesNoMapWhenNoNameFits(t *testing.T) {
+	c, p := checkSetup(t)
+	sent(p, "POST", "/api/quotes", `{"ghost":"g"}`, "")
+	out, err := run(t, c, checkArgs{Sent: "POST /api/quotes", Table: "quotes"})
+	if err != nil || strings.Contains(out, "Proposed map") || !strings.Contains(out, "No column found for: ghost") {
+		t.Errorf("%q, %v", out, err)
+	}
+}

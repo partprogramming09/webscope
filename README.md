@@ -10,7 +10,7 @@ An MCP server that lets an AI agent test a web application and understand its da
 
 When you ask an agent to «test the quotes screen», the expensive part is not thinking: it is reading. Whole pages of HTML, hundreds of table rows, the output of a `grep` over a backend. webscope answers with short, capped, structured text instead, so the agent can do the whole round (look at the screen, fill it, save, see what was stored, see what else changed) in a handful of calls.
 
-It works on any web app and any MySQL, SQLite, PostgreSQL or SQL Server database. It was built against a real Laravel + Vue application and its older PHP version, so some pieces are tied to a stack: `map`, `map_back`, `contract`, `flows` and `cases` to Laravel routes and Vue modules, and `legacy` to legacy PHP with the SQL inside the file and jQuery calls. The rest is generic.
+It works on any web app and any MySQL, SQLite, PostgreSQL or SQL Server database. It was built against a real Laravel + Vue application and its older PHP version, so some pieces are tied to a stack: `map`, `map_back`, `contract`, `flows`, `cases` and `access` to Laravel routes and Vue modules, and `legacy` to legacy PHP with the SQL inside the file and jQuery calls. The rest is generic.
 
 ## How it works
 
@@ -30,6 +30,7 @@ With the server registered, ask in plain words:
 - «Which endpoint, controller and table does this screen use, and does it send what the endpoint validates?» (`code map_back`, `code contract`)
 - «Does the new screen send and receive the same fields as the old one?» (`page shape`, `page parity`)
 - «What are the flows of this module, what should I test, and does the migration keep what the legacy did?» (`code flows`, `code cases`, and «Migrating a module» below)
+- «Which endpoints of this module ask for no permission, though the screen hides the button?» (`code access`, Laravel)
 
 ## The four tools
 

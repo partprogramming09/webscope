@@ -40,7 +40,7 @@
     if (counted) pending = Math.max(0, pending - 1);
     try {
       const u = new URL(c.u, location.href);
-      log.push({ i: seq++, t: c.m + ' ' + u.pathname + ' ' + (c.o ? 'opaque (no-cors: its status cannot be read)' : c.s === 0 ? '0 (no answer)' : c.s) }); // no query string: it can hold a token, and payloads still shows the whole address
+      log.push({ i: seq++, w: /^(GET|HEAD|OPTIONS)$/.test(c.m) ? '' : c.m + ' ' + u.pathname, k: u.search + '\n' + c.req, t: c.m + ' ' + u.pathname + ' ' + (c.o ? 'opaque (no-cors: its status cannot be read)' : c.s === 0 ? '0 (no answer)' : c.s) }); // no query string: it can hold a token, and payloads still shows the whole address
       if (log.length > 200) log.shift();
     } catch (e) { /* an address that does not parse is left out of the log */ }
     try {
@@ -67,9 +67,10 @@
     const m = String((init && init.method) || (isReq && input.method) || 'GET').toUpperCase();
     const b = init && init.body;
     const req = typeof b === 'string' ? b : b == null ? '' : kind(b);
-    const sim = takeSim(m, u);
+    const sim = takeSim(m, u), a = Date.now();
     if (sim) {
-      report({ m, u, s: sim.status, req, res: sim.body || SIM_BODY });
+      if (sim.delay) { pending++; await sleep(sim.delay); }
+      report({ m, u, a, s: sim.status, req, res: sim.body || SIM_BODY, d: sim.delay }, !!sim.delay);
       return new Response(sim.body || SIM_BODY, { status: sim.status, headers: { 'Content-Type': 'application/json' } });
     }
     let res;
@@ -78,10 +79,10 @@
     try {
       res = await realFetch(input, init);
     } catch (e) {
-      report({ m, u, s: 0, req, res: String(e), d: Math.round(performance.now() - t0) }, true);
+      report({ m, u, a, s: 0, req, res: String(e), d: Math.round(performance.now() - t0) }, true);
       throw e;
     }
-    res.clone().text().then(res_ => report({ m, u, s: res.status, req, res: res_, o: res.type === 'opaque' || res.type === 'opaqueredirect', d: Math.round(performance.now() - t0) }, true)).catch(() => { pending = Math.max(0, pending - 1); });
+    res.clone().text().then(res_ => report({ m, u, a, s: res.status, req, res: res_, o: res.type === 'opaque' || res.type === 'opaqueredirect', d: Math.round(performance.now() - t0) }, true)).catch(() => { pending = Math.max(0, pending - 1); });
     return res;
   };
 
@@ -97,14 +98,14 @@
       c.req = typeof body === 'string' ? body : body == null ? '' : kind(body);
       const sim = takeSim(c.m, c.u);
       if (sim) {
-        reopen(c.m, cfg.base + '/sim?t=' + cfg.t + '&status=' + sim.status + (sim.body ? '&body=' + encodeURIComponent(sim.body) : ''));
+        reopen(c.m, cfg.base + '/sim?t=' + cfg.t + '&status=' + sim.status + (sim.body ? '&body=' + encodeURIComponent(sim.body) : '') + (sim.delay ? '&delay=' + sim.delay : ''));
         x.withCredentials = false;
       }
-      const t0 = performance.now();
+      const t0 = performance.now(), a = Date.now();
       pending++;
       x.addEventListener('loadend', () => {
         const text = x.responseType === '' || x.responseType === 'text' ? x.responseText : kind(x.response);
-        report({ m: c.m, u: c.u, s: x.status, req: c.req, res: text, d: Math.round(performance.now() - t0) }, true);
+        report({ m: c.m, u: c.u, a, s: x.status, req: c.req, res: text, d: Math.round(performance.now() - t0) }, true);
       });
     }
   };
@@ -554,7 +555,7 @@
     let mark = '';
     try { const m = await realFetch(cfg.base + '/logmark?t=' + cfg.t); mark = m.ok ? await m.text() : ''; } catch (e) { /* no listener: no log lines */ }
     lastClick = { el: document.body, inDialog: false };
-    const r = f();
+    const r = await f();
     if (/^Failed:/.test(r)) return r;
     await sleep(400);
     for (let i = 0; i < 30; i++) { // a slow answer: about two more seconds
@@ -564,6 +565,8 @@
     await sleep(150); // the screen draws the answer
     const out = [r], reqs = log.filter(e => e.i >= before.seq).map(e => e.t);
     if (reqs.length) out.push('Requests: ' + reqs.join(' | '));
+    const wrote = log.filter(e => e.i >= before.seq && e.w), twice = twiceSent(wrote);
+    if (lastClick.double && twice.length) out.push('Sent twice by the double click: ' + twice.join(' | ') + '. If it creates something there may be two of it. Next: count the rows with query.');
     if (pending > 0) out.push('Still pending: ' + pending + ' request(s) had not answered when this was written (it waited about 2.5 s), so the effect may be incomplete. Next: page(payloads) later shows how they ended.');
     if (reqs.some(r => / (0 \(no answer\)|5\d\d)$/.test(r))) { // a request with no answer or a 5xx: the backend log may say why
       try { const r = await realFetch(cfg.base + '/log?t=' + cfg.t + '&from=' + mark); const t = r.ok ? await r.text() : ''; if (t) out.push('Backend log (the last error lines of WEBSCOPE_LOG, as the log wrote them):\n' + t); } catch (e) { /* the listener is gone: no log lines */ }
@@ -682,7 +685,33 @@
     return 'pressed ' + a.key + ' on ' + describe(e);
   };
 
-  const click = a => withEffect(() => clickOnce(a));
+  // twiceSent names the writes among entries of the log that went more than once to the same address; the body is said to be equal only when it was read.
+  const twiceSent = entries => {
+    const by = {};
+    entries.forEach(e => (by[e.w] = by[e.w] || []).push(e.k));
+    return Object.keys(by).filter(w => by[w].length > 1).map(w => {
+      const equal = new Set(by[w]).size < by[w].length, unread = by[w].some(k => /\n\[\w+\]$/.test(k));
+      return w + ' ×' + by[w].length + (unread ? ' (body not compared)' : equal ? ' (same body)' : ' (another body)');
+    });
+  };
+
+  // clickTwice clicks as a hurried person does: the second click goes to the same place a moment later, and what the app put there may stop it.
+  const clickTwice = async a => {
+    const first = clickOnce(a);
+    if (/^Failed:/.test(first)) return first;
+    const e = lastClick.el, t0 = performance.now(), covered = / \(covered by /.test(first);
+    lastClick.double = true;
+    await sleep(120);
+    const gap = Math.round(performance.now() - t0), cover = e.isConnected && !covered ? coverNote(e) : '';
+    const stop = !e.isConnected || !drawn(e) ? 'the button was gone' : disabled(e) ? 'the button was disabled' : getComputedStyle(e).pointerEvents === 'none' ? 'the button did not take the mouse' : cover ? 'something was over it' + cover : '';
+    if (!stop) e.click();
+    return first + '\n' + (stop ? 'The second click, ' + gap + ' ms later, did not reach it: ' + stop + '.' : 'Clicked again ' + gap + ' ms later.');
+  };
+
+  const click = a => {
+    if (a.times != null && Number(a.times) !== 1 && Number(a.times) !== 2) return fail('click times is 1 or 2');
+    return withEffect(() => (Number(a.times) === 2 ? clickTwice(a) : clickOnce(a)));
+  };
   const press = a => withEffect(() => pressOnce(a));
 
   // settle waits for a screen that just opened to draw its data: until the requests it sent have answered (about 5 s at most) and the text has stayed the same for two looks of 200 ms.
@@ -729,8 +758,10 @@
     const times = Number(a.times) || 1;
     const body = a.body == null ? '' : typeof a.body === 'string' ? a.body : JSON.stringify(a.body);
     if (body.length > 2000) return fail('simulate body is ' + body.length + ' characters, 2000 at most');
-    sims.push({ match: String(a.match), status, times, method: a.method ? String(a.method).toUpperCase() : '', body });
-    return 'the next ' + times + ' request(s) with "' + a.match + '" answer ' + status + (body ? ' with the body given' : '');
+    const delay = a.delay == null ? 0 : Number(a.delay);
+    if (!(delay >= 0 && delay <= 10000)) return fail('simulate delay is milliseconds, 0 to 10000');
+    sims.push({ match: String(a.match), status, times, method: a.method ? String(a.method).toUpperCase() : '', body, delay });
+    return 'the next ' + times + ' request(s) with "' + a.match + '" answer ' + status + (body ? ' with the body given' : '') + (delay ? ' after ' + delay + ' ms' : '');
   };
 
   // ---- facts the page itself shows about its own screen, with no reference screen to compare to

@@ -2,6 +2,36 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.62 — 2026-12-23
+
+**`code access {module}` says which login and which permission each Laravel endpoint asks for, and lists apart the ones where none was seen.**
+
+- **Who may call it (`access.go`, `access_read.go`).** A screen that hides a button does not protect the endpoint behind it, and seeing that took opening the provider, the route file, the controller and its service for each route. `access` follows that chain and puts each endpoint in one of five groups, writes first. With no module it gives one line of counts per module.
+- **It does not accuse.** The words are «not seen», never «open». A middleware written as a closure or held in a variable, or a route file whose loader was not found, goes to «not read whole» with the part named. A 403 with no permission question near goes apart, since it may be a rule of the business. With no login, the line says what else can refuse (a token, a signature).
+- **The front.** A module that hides something with `can(…)` and calls a write with no permission seen is named. Which button calls which endpoint is not read.
+- **What a client may notice.** A new action and its line in `help`; the description of `code` names it. The other actions answer as before.
+- **Checked:** a table of 44 forms, healthy ones included (for another method, in a comment, a group that closed before, `authorize()` that returns true, a permission two calls away). On a real backend, 1102 routes in about 2 s, and 21 of them, picked at random, read by hand: that showed a middleware that looks at the user counted as login only, and a password comparison called a signature; both are fixed. Not checked: against `artisan route:list`, since the PHP of the machine is older than that project asks for; a call with a user who lacks the permission; a standard Laravel beyond the tests.
+
+## 0.7.61 — 2026-12-23
+
+**`page payloads` names repeated and slow requests, and `click {times: 2}` tries a double click.**
+
+- **Repeated and slow (`repeats.go`).** `payloads` had the time of each request but nobody added them up. Now up to three lines come before the list: the same address and body within one second (three reads, or two writes), the same address with another id within one second (five or more, which is often one request per row), and requests of 2 s or more. Addresses are shown without their query string.
+- **What is not named.** A request on a timer, two equal reads, the pages of a list (`?page=`), a body the helper cannot read (`FormData`) and four widgets with an id each. The limits (1 s, 3, 5, 2 s) were chosen, not measured on a real project.
+- **A double click (`page.js`).** `click {…, times: 2}` clicks again about 120 ms later unless the app stopped it, and says which: the button was disabled, gone or covered. A write that went twice is named, with whether its body was the same.
+- **`simulate {delay}`.** A simulated answer came at once, so a button that locks while it waits was free again before the second click. With `delay` (10 s at most) the double click can be tried with nothing saved: `simulate {match, status: 500, times: 2, delay: 800}`.
+- **What a client may notice.** The new lines of `payloads`. Without `times` or `delay`, `click` and `simulate` answer as before.
+- **Checked:** a table of 4 repeats or slow requests and 9 healthy cases; in Chrome, 7 buttons (unprotected, `FormData`, disables itself, removes itself, covers itself, a guard in its handler, only reads) and the simulated double click, where no request reached the app; the delay measured at the listener. The whole suite with `-race`. Not checked: a real project's screen.
+
+## 0.7.60 — 2026-12-23
+
+**`check` without a `map` proposes one, read from the names and from the backend's code.**
+
+- **A proposed map (`check.go`, `columns.go`).** `map` had to be written by hand for every save, field by field, though the project's code already says it. `check {sent, table}` listed the names of both sides; now it also gives `Proposed map: {…}`, ready to be looked at and passed back. A pair comes from a name both sides share in any letter case or, on Laravel, from the files the route's controller reaches through its `use` lines: a Resource (`'notes' => $this->OBS`) and the code that saves (`'OBS' => $data['notes']`, `$request->notes`, `$row->OBS = …`).
+- **Nothing is guessed.** A field with two candidate columns goes under `Not certain`, with both, and stays out of the map; one with none goes under `No column found for`. Nothing is compared until the call carries a `map`.
+- **What a client may notice.** The answer of `check` without `map` is longer; its earlier text is the same. With a `map` nothing changes.
+- **Checked:** table tests of the proposal (from code, two columns, code against name, no code) and of the reader (Resource, array, request, assignment, a comment, `$this`, a file the controller does not reach). On a real Laravel project, with the real names of the quotes table: 17 of 17 sent fields paired, each one read in its code, where the names alone gave 1; about 50 ms per endpoint. The whole suite with `-race`. `tools/list` is still 2132 bytes. Not checked: a `check` run from a real screen with the proposed map; a standard Laravel project beyond the fixture. Other backends get only the shared names.
+
 ## 0.7.59 — 2026-12-23
 
 **`page click` says when another element covers the control, and `await: false` makes a snippet that other browser tools can run.**

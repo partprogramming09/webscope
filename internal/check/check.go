@@ -31,6 +31,8 @@ type Noter interface {
 type Tool struct {
 	Src  *db.Source
 	Page CaptureSource
+	// Pairs is what the backend's code says of the request: {sent field: columns}. Nil, or an empty answer, leaves only the names both sides share.
+	Pairs func(method, path string) map[string][]string
 }
 
 // Schema is written by hand: the one generated from checkArgs costs twice the bytes of tools/list. sent is a captured request
@@ -280,8 +282,63 @@ func (c *Tool) listNames(ctx context.Context, in checkArgs) (string, error) {
 			same = append(same, f)
 		}
 	}
-	return fmt.Sprintf("no map given. Sent fields: %s. Columns of %s: %s. Same name on both sides: %s. Next: check {sent, table, where, map {sent field: column}}; where {column: value} picks the row.",
-		strings.Join(fields, ", "), in.Table, strings.Join(cols, ", "), strings.Join(same, ", ")), nil
+	var pairs map[string][]string
+	if u, err := url.Parse(req.U); err == nil && c.Pairs != nil {
+		pairs = c.Pairs(strings.ToUpper(req.M), u.Path)
+	}
+	return fmt.Sprintf("no map given. Sent fields: %s. Columns of %s: %s. Same name on both sides: %s.%s Next: check {sent, table, where, map {sent field: column}}; where {column: value} picks the row.",
+		strings.Join(fields, ", "), in.Table, strings.Join(cols, ", "), strings.Join(same, ", "), propose(fields, cols, pairs)), nil
+}
+
+// propose is the map {field: column} that the names and the backend's code support. A field with two candidate columns is named, not guessed: a wrong
+// pair would show as a difference that the app does not have.
+func propose(fields, cols []string, pairs map[string][]string) string {
+	column := func(name string) string {
+		if slices.Contains(cols, name) {
+			return name
+		}
+		if i := slices.IndexFunc(cols, func(c string) bool { return strings.EqualFold(c, name) }); i >= 0 {
+			return cols[i]
+		}
+		return ""
+	}
+	proposed := map[string]string{}
+	var read, unsure, none []string
+	for _, f := range fields {
+		var cand []string
+		shared := column(f)
+		for _, name := range append(slices.Clone(pairs[f]), f) {
+			if col := column(name); col != "" && !slices.Contains(cand, col) {
+				cand = append(cand, col)
+			}
+		}
+		slices.Sort(cand)
+		switch {
+		case len(cand) == 0:
+			none = append(none, f)
+		case len(cand) > 1:
+			unsure = append(unsure, f+" ("+strings.Join(cand, " or ")+")")
+		default:
+			proposed[f] = cand[0]
+			if shared == "" {
+				read = append(read, f)
+			}
+		}
+	}
+	var out string
+	if len(proposed) > 0 {
+		b, _ := json.Marshal(proposed)
+		out += " Proposed map: " + string(b) + " (from names and code, not from a run: look at it before using it)."
+	}
+	for _, part := range []struct {
+		what  string
+		names []string
+	}{{"Read in the backend's code", read}, {"Not certain", unsure}, {"No column found for", none}} {
+		if len(part.names) > 0 {
+			out += " " + part.what + ": " + strings.Join(part.names, ", ") + "."
+		}
+	}
+	return out
 }
 
 // compare answers: a line, the counts, and a row only for each field that differs, each value cut at 40 characters. A row of the table is never shown whole.

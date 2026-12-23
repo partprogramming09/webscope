@@ -111,6 +111,21 @@ func moduleRouteFile(f string) bool {
 // Route::controller(X::class)->group(...) and Route::resource (with create and edit).
 func fileRoutes(files []string, all fsx.Lines, pick func(string) bool, std bool) []backRoute {
 	var routes []backRoute
+	for _, p := range placedRoutes(files, pick, std) {
+		routes = append(routes, p.backRoute)
+	}
+	return routes
+}
+
+// placedRoute is a route with the file that declares it and the offset of its Route:: there.
+type placedRoute struct {
+	backRoute
+	file string
+	at   int
+}
+
+func placedRoutes(files []string, pick func(string) bool, std bool) []placedRoute {
+	var routes []placedRoute
 	slices.Sort(files)
 	for _, f := range files {
 		if !pick(f) {
@@ -243,7 +258,7 @@ func fileRoutes(files []string, all fsx.Lines, pick func(string) bool, std bool)
 		}
 		slices.SortStableFunc(found, func(a, b foundRoute) int { return a.at - b.at })
 		for _, r := range found {
-			routes = append(routes, r.r)
+			routes = append(routes, placedRoute{r.r, f, r.at})
 		}
 	}
 	return routes

@@ -167,6 +167,8 @@ func (c *Tool) do(ctx context.Context, in input.Args) (string, error) {
 		return c.flows(in.Args)
 	case "cases":
 		return c.cases(in.Args)
+	case "access":
+		return c.access(in.Args)
 	case "legacy":
 		return c.legacy(in.Args)
 	case "doctor":
@@ -177,7 +179,7 @@ func (c *Tool) do(ctx context.Context, in input.Args) (string, error) {
 	if tool, ok := otherTool[in.Action]; ok {
 		return "", fmt.Errorf("%q is not an action of code. Next: %s", echo(in.Action), tool)
 	}
-	return "", fmt.Errorf("unknown action %q: doctor, fields {table, tenant?}, consumers {table, column} or {column_only}, map {module, walkthrough?}, map_back {query, offset?}, contract {endpoint}, flows {module}, cases {module}, legacy {path, module?}, rows {table, a, b, key?, children?, tenant?}, snap {name, sql, key?, tenant?} or snap_diff {name}, leftovers {table, column or columns[≤10], prefix?, deleted? {column: value}, tenant?}", in.Action)
+	return "", fmt.Errorf("unknown action %q: doctor, fields {table, tenant?}, consumers {table, column} or {column_only}, map {module, walkthrough?}, map_back {query, offset?}, contract {endpoint}, flows {module}, cases {module}, access {module?}, legacy {path, module?}, rows {table, a, b, key?, children?, tenant?}, snap {name, sql, key?, tenant?} or snap_diff {name}, leftovers {table, column or columns[≤10], prefix?, deleted? {column: value}, tenant?}", in.Action)
 }
 
 // otherTool maps an action that belongs to another tool to the call that does it: the model reaches for code(query) or code(click) by habit.
