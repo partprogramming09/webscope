@@ -17,7 +17,7 @@ The contract of each tool: when to use it, what it guarantees, what it cannot do
 | Tool | Use it to | Never expect |
 |---|---|---|
 | `query` | Read rows or schema (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `WITH`) | A write, a second statement, `PRAGMA`, `LOAD_FILE`, locks |
-| `page` | Read, fill and click a screen in Chrome and see the requests it sent | To drive the browser itself: it returns a snippet that you run with `javascript_tool` |
+| `page` | Read, fill and click a screen in Chrome and see the requests it sent | To drive the browser itself: it returns a snippet that you run with `javascript_tool` (`await: false` for a browser tool that refuses a leading `await`) |
 | `check` | Compare what the screen sent, what was stored and what the screen read back | A guess of the field mapping: you give `map` |
 | `code` | See who reads and writes a column, the routes and calls of a front module, and what an action wrote | A parsed answer: it searches text, so every answer is an estimate |
 

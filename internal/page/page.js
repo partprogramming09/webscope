@@ -616,6 +616,34 @@
     });
   };
 
+  // coverOf is the element that would get a mouse click at the centre of e when it is neither e, nor inside it, nor its label or wrapper; undefined when e gets it or its centre is out of view.
+  const coverOf = e => {
+    const r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const top = document.elementFromPoint(Math.min(innerWidth - 1, cx), Math.min(innerHeight - 1, cy));
+    if (!top || e.contains(top) || top.contains(e) || (e.labels && [...e.labels].some(l => l.contains(top)))) return;
+    for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) { // scrolled out of a container that clips: out of view, not covered
+      if (getComputedStyle(n).overflow !== 'visible') { const b = n.getBoundingClientRect(); if (cx < b.left || cx > b.right || cy < b.top || cy > b.bottom) return; }
+    }
+    const own = e.closest('.v-input,.v-field,label,.select2-container');
+    if (own && own.contains(top)) return; // the wrapper of the control itself, which sits over its native input
+    return top;
+  };
+
+  // coverNote names the control (or the plain element) that covers e, for the answer of a click made by script, which a cover does not stop.
+  const coverNote = e => {
+    const top = coverOf(e), same = e.closest(CLICKABLE);
+    if (!top || (same && same.contains(top))) return ''; // another part of the same button
+    const r = e.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) return ''; // a person scrolls to it first
+    const css = getComputedStyle(e);
+    if (css.pointerEvents === 'none' || css.visibility === 'hidden') return ''; // the mouse goes through it: disabled, or a menu still being drawn
+    if (top.closest('[class*=-leave-active]')) return ''; // a Vue transition that is closing it; a tab in the background may freeze it there
+    const c = top.closest(CLICKABLE);
+    return ' (covered by ' + describe(c && !c.contains(e) ? c : top) + ': a mouse click at its centre lands there, not on it)';
+  };
+
   let lastClick = { el: document.body, inDialog: false }; // the element clickOnce pressed last and whether it sat in a dialog
   const clickOnce = a => {
     let els;
@@ -635,8 +663,9 @@
     if (!els.length) return fail('nothing to click for "' + (a.selector || a.text) + '". Buttons here: ' + [...new Set(all(CLICKABLE).filter(textOf).map((e, i) => ({ t: textOf(e), i, r: rank(e) })).sort((x, y) => x.r - y.r || x.i - y.i).map(x => x.t))].slice(0, 12).join(' | '));
     lastClick = { el: els[0], inDialog: !!els[0].closest('[role=dialog],dialog[open]') };
     const off = disabled(els[0]); // asked before the click: a button may disable itself when it works
+    const cover = coverNote(els[0]);
     els[0].click();
-    return 'clicked ' + describe(els[0]) + (off ? ' (it is disabled: the app ignores a click on it)' : '');
+    return 'clicked ' + describe(els[0]) + cover + (off ? ' (it is disabled: the app ignores a click on it)' : '');
   };
 
   const pressOnce = a => {
@@ -734,21 +763,12 @@
       if (/\{\{.*?\}\}|\[object Object\]|(^|[^\w.])(undefined|NaN)([^\w]|$)|\$t\(/.test(t) || /^(null|undefined|NaN)$/.test(t)) bad.push(tagId(p) + ' "' + clip(t, 40) + '"');
     }
     add('unrendered', bad);
-    // a control that something else sits on: the element at its centre is not it, nor inside it, nor its label
+    // a control that something else sits on
     const MODAL = '[role=dialog],.v-overlay,.v-menu,.v-tooltip,.modal';
     const covered = [];
     new Set(q(FIELDS + ',' + CLICKABLE)).forEach(e => {
-      const r = e.getBoundingClientRect();
-      if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return;
-      const top = document.elementFromPoint(Math.min(innerWidth - 1, r.left + r.width / 2), Math.min(innerHeight - 1, r.top + r.height / 2));
-      if (!top || e.contains(top) || top.contains(e) || (e.labels && [...e.labels].some(l => l.contains(top)))) return;
-      if (top.closest(MODAL) && !e.closest(MODAL)) return; // a modal over the page is expected
-      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) { // scrolled out of a container that clips: out of view, not covered
-        if (getComputedStyle(n).overflow !== 'visible') { const b = n.getBoundingClientRect(); if (cx < b.left || cx > b.right || cy < b.top || cy > b.bottom) return; }
-      }
-      const own = e.closest('.v-input,.v-field,label,.select2-container');
-      if (own && own.contains(top)) return; // the wrapper of the control itself, which sits over its native input
+      const top = coverOf(e);
+      if (!top || (top.closest(MODAL) && !e.closest(MODAL))) return; // a modal over the page is expected
       covered.push(tagId(e) + ' "' + clip(textOf(e) || labelOf(e), 30) + '" covered by ' + tagId(top));
     });
     add('covered', covered);

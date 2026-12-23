@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.59 — 2026-12-23
+
+**`page click` says when another element covers the control, and `await: false` makes a snippet that other browser tools can run.**
+
+- **A covered control (`page.js`).** Seen on a real project: a floating button sat over Save. `click` clicks by script, so Save worked and the answer was only `clicked <button#g> "Save"`, while a person's click opened the other button. Now the answer adds `(covered by <button#x> "…": a mouse click at its centre lands there, not on it)`. The click is made all the same. It uses the check that `audit` already had (`covered`), and also counts an open dialog over a button of the page, which `audit` leaves out.
+- **What is not called covered.** Its own icon, label or wrapper; a layer the mouse goes through; a disabled button; a control out of view (it does not scroll to look); a layer that is closing. The last one came from the live test: in a tab whose animations are frozen, a closed Vuetify dialog stays drawn, and the first version reported it.
+- **A snippet with no leading `await` (`page.go`).** A browser embedded in an editor evaluates the snippet as a classic script and answered `ReferenceError: await is not defined`. `await: false` in the `args` of any action that returns a snippet leaves the `await` out. Without it nothing changes: `javascript_tool` needs it.
+- **What a client may notice.** The first line of `click` may carry the new note. An argument `await` that is true or false is no longer passed to the action; a field of that name goes inside `fields`.
+- **Checked:** Chrome tests that failed before: 4 covered controls and 13 healthy ones, and the snippet run as a classic script (`click`, `batch`, `fill`); the whole suite with `-race`. In the embedded browser, on a test page with Vuetify 3.7.6: the covered button is reported, and 19 clicks on buttons, tabs, fields, a menu and a dialog gave the note once, with the dialog open. `tools/list` is still 2132 bytes. Not checked: a control covered only on one side of its centre, which is not reported; the new note on a real project's screen; an answer cut at 1000 characters, which is the limit of `javascript_tool`, is cut for the other tools too (`page(result)` gives it whole).
+
 ## 0.7.58 — 2026-12-22
 
 **The server is built with Go 1.27.5, which fixes five known vulnerabilities of the standard library.**
