@@ -328,7 +328,13 @@ func blankComments(text string, php bool) string {
 	for i := 0; i < len(b); i++ {
 		switch c := b[i]; {
 		case c == '\'' || c == '"' || c == '`' && !php:
-			i = skipString(text, i)
+			end := skipString(text, i)
+			if !php && c != '`' { // a script's string ends on its line: an apostrophe in the text of a template (Don't) opens none
+				if nl := strings.IndexByte(text[i:end], '\n'); nl >= 0 && text[i+nl-1] != '\\' {
+					end = i + nl
+				}
+			}
+			i = end
 		case c == '/' && i+1 < len(b) && b[i+1] == '/', php && c == '#' && (i+1 >= len(b) || b[i+1] != '['):
 			end := lineEnd(text, i)
 			if end < len(b) && b[end] != '\n' { // the last line has no newline: blank it to the end

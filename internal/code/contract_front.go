@@ -17,7 +17,12 @@ type sent struct {
 }
 
 var (
-	writeCall  = regexp.MustCompile(`\b(?:axios|http|api)\.(?:post|put|patch)(?:<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)?\(`)
+	writeCall = regexp.MustCompile(`\b(axios|http|api)\.(?:post|put|patch)(?:<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)?\(`)
+	// anyWrite and fetchCall read a line that scanCalls already took for a call: a client with a name of the project's own, and fetch
+	anyWrite   = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.(?:post|put|patch)(?:<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)?\(\s*['"` + "`" + `]`)
+	fetchCall  = regexp.MustCompile(`(?:\$fetch|\b(?:useFetch|fetch))(?:<[^()]*>)?\(`)
+	stringify  = regexp.MustCompile(`^JSON\.stringify\(`)
+	kyOption   = regexp.MustCompile(`^(?:json|headers|searchParams|timeout|retry|signal|hooks|credentials|mode|cache|prefixUrl|throwHttpErrors)$`)
 	identRe    = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
 	entryKey   = regexp.MustCompile(`^(?:readonly\s+)?(?:'([^']+)'|"([^"]+)"|([A-Za-z_$][\w$]*))\s*(\?)?\s*:`)
 	shorthand  = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
@@ -39,21 +44,106 @@ func sentFieldsIn(idx *typeIndex, file string, line int) (fields []sent, unresol
 	}
 	text := blankComments(string(raw), false)
 	from := lineOffset(text, line)
-	loc := writeCall.FindStringIndex(text[from:])
-	if loc == nil || from+loc[0] > lineEnd(text, from) {
+	line1 := text[from:min(len(text), lineEnd(text, from)+1)]
+	at := func(re *regexp.Regexp) (open int, name string) {
+		loc := re.FindStringSubmatchIndex(text[from:])
+		if loc == nil || loc[0] > len(line1) {
+			return -1, ""
+		}
+		if len(loc) > 2 {
+			name = text[from+loc[2] : from+loc[3]]
+		}
+		return from + loc[0] + strings.LastIndexByte(text[from+loc[0]:from+loc[1]], '('), name
+	}
+	open, client := at(writeCall)
+	if open < 0 {
+		open, client = at(anyWrite)
+	}
+	byFetch := false
+	if open < 0 {
+		open, _ = at(fetchCall)
+		byFetch = open >= 0
+	}
+	if open < 0 {
 		return nil, []string{"no post, put or patch call on that line"}
 	}
-	open := from + loc[1] - 1
 	end := closingIn(text, open, false)
 	if end < 0 {
 		return nil, []string{"the call does not close"}
 	}
 	args := splitTop(text[open+1:end], false, ',')
-	if len(args) < 2 {
+	if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
 		return nil, nil // a call with no body
 	}
 	r := &frontReader{idx: idx, file: file, before: text[:open], visiting: map[string]bool{}}
-	return r.expr(strings.TrimSpace(args[1]), false)
+	body := strings.TrimSpace(args[1])
+	switch {
+	case byFetch:
+		return r.option(body, "body")
+	case client == "ky" || client != "axios" && kyOptions(body): // axios sends a field named json as it is
+		return r.option(body, "json")
+	}
+	return r.expr(body, false)
+}
+
+// kyOptions is true for { json: …, … } with nothing but options of ky: the body is what json holds.
+func kyOptions(lit string) bool {
+	keys, _ := objectEntries(lit)
+	if _, ok := keys["json"]; !ok {
+		return false
+	}
+	for k := range keys {
+		if !kyOption.MatchString(k) {
+			return false
+		}
+	}
+	return true
+}
+
+// objectEntries is the first level of an object literal: the text of each key's value (a shorthand is its own value), and whether it was read
+// whole (no spread, nothing else than keys).
+func objectEntries(lit string) (map[string]string, bool) {
+	out := map[string]string{}
+	end := -1
+	if strings.HasPrefix(lit, "{") {
+		end = closingIn(lit, 0, false)
+	}
+	if end < 1 {
+		return out, false
+	}
+	whole := true
+	for _, part := range splitTop(lit[1:end], false, ',') {
+		part = strings.TrimSpace(part)
+		if m := entryKey.FindStringSubmatchIndex(part); m != nil {
+			key := entryKey.FindStringSubmatch(part)
+			out[key[1]+key[2]+key[3]] = strings.TrimSpace(part[m[1]:])
+		} else if shorthand.MatchString(part) {
+			out[part] = part
+		} else if part != "" {
+			whole = false
+		}
+	}
+	return out, whole
+}
+
+// option reads the body that a fetch (body) or ky (json) call carries inside its options.
+func (r *frontReader) option(opts, key string) ([]sent, []string) {
+	entries, whole := objectEntries(opts)
+	v, ok := entries[key]
+	switch {
+	case !ok && whole:
+		return nil, nil // no body
+	case !ok:
+		return nil, []string{"the options of the call (" + key + " not read)"}
+	}
+	if loc := stringify.FindStringIndex(v); loc != nil {
+		end := closingIn(v, loc[1]-1, false)
+		if end < 0 {
+			return nil, []string{"the call does not close"}
+		}
+		v = strings.TrimSpace(splitTop(v[loc[1]:end], false, ',')[0])
+	}
+	return r.expr(v, false)
 }
 
 // frontReader reads one call: before is the file text up to it.
@@ -173,7 +263,7 @@ var (
 	ifaceDeclRe = regexp.MustCompile(`(?m)^\s*(?:export\s+)?interface\s+(\w+)\s*(?:extends\s+([\w\s,]+?))?\s*\{`)
 )
 
-// typeIndex holds the type and interface declarations of the .ts files under root, read once on first use.
+// typeIndex holds the type and interface declarations of the .ts and .tsx files under root, read once on first use.
 type typeIndex struct {
 	root   string
 	loaded bool
@@ -185,7 +275,7 @@ type typeDecl struct{ file, def string }
 
 func (x *typeIndex) load() {
 	x.loaded, x.decls = true, map[string][]typeDecl{}
-	files, _, err := fsx.WalkFiles(x.root, func(n string) bool { return strings.HasSuffix(n, ".ts") })
+	files, _, err := fsx.WalkFiles(x.root, func(n string) bool { return strings.HasSuffix(n, ".ts") || strings.HasSuffix(n, ".tsx") })
 	if err != nil {
 		return
 	}
