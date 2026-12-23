@@ -2,6 +2,17 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.61 — 2026-12-23
+
+**`page payloads` names repeated and slow requests, and `click {times: 2}` tries a double click.**
+
+- **Repeated and slow (`repeats.go`).** `payloads` had the time of each request but nobody added them up. Now up to three lines come before the list: the same address and body within one second (three reads, or two writes), the same address with another id within one second (five or more, which is often one request per row), and requests of 2 s or more. Addresses are shown without their query string.
+- **What is not named.** A request on a timer, two equal reads, the pages of a list (`?page=`), a body the helper cannot read (`FormData`) and four widgets with an id each. The limits (1 s, 3, 5, 2 s) were chosen, not measured on a real project.
+- **A double click (`page.js`).** `click {…, times: 2}` clicks again about 120 ms later unless the app stopped it, and says which: the button was disabled, gone or covered. A write that went twice is named, with whether its body was the same.
+- **`simulate {delay}`.** A simulated answer came at once, so a button that locks while it waits was free again before the second click. With `delay` (10 s at most) the double click can be tried with nothing saved: `simulate {match, status: 500, times: 2, delay: 800}`.
+- **What a client may notice.** The new lines of `payloads`. Without `times` or `delay`, `click` and `simulate` answer as before.
+- **Checked:** a table of 4 repeats or slow requests and 9 healthy cases; in Chrome, 7 buttons (unprotected, `FormData`, disables itself, removes itself, covers itself, a guard in its handler, only reads) and the simulated double click, where no request reached the app; the delay measured at the listener. The whole suite with `-race`. Not checked: a real project's screen.
+
 ## 0.7.60 — 2026-12-23
 
 **`check` without a `map` proposes one, read from the names and from the backend's code.**

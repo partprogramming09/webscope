@@ -46,6 +46,8 @@ Run `page(help)` first: it is an index of four topics (`screen`, `network`, `aud
 
 Not covered: `v-combobox`, date pickers, menus of other libraries than Vuetify, select2 and chosen, pages whose Content-Security-Policy blocks the helper. If the screen shows the login, stop and ask the user for the session; never type credentials. Use one Chrome agent at a time.
 
+`click {…, times: 2}` tries a double click: with `simulate {match, status: 500, times: 2, delay: 800}` before it, nothing is saved. `payloads` also names requests that were repeated within a second and those of 2 s or more.
+
 ### `check(sent, table, where, map, after?, at?, tenant?)`
 
 - `sent` is a request `page` captured (`POST /api/quotes`); `where` picks one row; `map` says which column holds each sent field.

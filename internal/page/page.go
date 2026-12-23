@@ -41,6 +41,7 @@ const (
 	staleAfter     = 30        // seconds without a capture after which payloads says how to reload the helper
 	storeClip      = 16 << 10  // bytes of each body kept (check compares them whole; a list answer of Acme passed 2000)
 	showClip       = 600       // bytes of each body shown by payloads
+	maxSimDelay    = 10000     // milliseconds a simulated answer may take
 	detailClip     = 8000      // bytes of each body shown by payloads for one request picked by index
 	defaultShown   = 10        // requests shown by payloads unless limit says otherwise
 )
@@ -87,11 +88,11 @@ var helpTopics = map[string]string{
   find {text|regex, max?}: only the fields, buttons and texts that match, each with a ref (f3 a field, b5 a button, by place on the screen as it is now) and the card or dialog it is in. fill takes a ref as the name ({f3:"x"}) and click as {ref:"b5"}: for fields that share a name and have no id.
   read {selector?, max?}: max is characters. Text of the first match, or of the page.
   fill {fields:{label:value}} or {label:value}: by label, name, placeholder or id (a name that fits several fields fills the first, a dialog's before the page's, and the answer warns and lists the others: use an id, or the name with #2 for the second, #3…; a ref from find such as f3; or "css:" and a selector, such as "css:[data-variacion=3]", for fields with no label or id); true/false for checkboxes; select by option text; Vuetify, select2 (remote data too: it searches in the menu) and chosen menus too, named as their select; a rich-text editor (contenteditable) by its aria-label or id, or as "editor" when it has neither.
-  click {text}, {selector} or {ref} (a text that belongs to no button is found as a plain element); press {key, selector?}: both then say what happened (requests with status, new alerts, errors and console errors, URL change, or "No effect seen"; click also says when another element covers the control, which a script's click ignores and a person's does not; with WEBSCOPE_LOG set, a status 0 or 5xx adds the last error lines of the backend log).
+  click {text}, {selector} or {ref} (a text that belongs to no button is found as a plain element), times:2 for a double click (says whether the second click reached the button and which request was sent twice; to try it without saving, simulate {match, status:500, times:2, delay:800} first); press {key, selector?}: both then say what happened (requests with status, new alerts, errors and console errors, URL change, or "No effect seen"; click also says when another element covers the control, which a script's click ignores and a person's does not; with WEBSCOPE_LOG set, a status 0 or 5xx adds the last error lines of the backend log).
 upload {path, field|ref|css?}: attaches a file to an <input type=file> and fires its input and change events (a file under the temp folder or WEBSCOPE_UPLOADS, 5 MB at most, never a hidden or .env file); field names the input by its label, name or id, ref by f<N> from find, css by a selector; with only one file input on the page none is needed. It does not press the save button.
 result {offset?}: javascript_tool shows only 1000 characters of what a snippet returns and blocks a text that has an = together with a ; or an & (a=1&b=2, a=1;b=2, id=a1 y; z). When an answer is longer, or has them, the snippet returns a short one that ends «page(result) gives all» (query values hidden, ; and & changed) and the helper keeps the whole answer: result gives it, in parts (answered here, no snippet).`,
-	"network": `  simulate {match, status, times?, method?, body?}: the next requests whose URL contains match answer HTTP status 400-599 without reaching the app, with body (a text or an object, 2000 characters at most) or a short default message; {clear:true} cancels.
-payloads {limit?, match?, body?, index?, after?}: the requests the page sent and their answers, each numbered #N with the milliseconds it took (answered here, no snippet); match is a regex over "METHOD address", body a regex over what was sent and got, and both together keep the requests that fit (limit applies to those); index N gives that one request with its sent and got up to 8000 bytes. The first line is "mark N", N the number of the last request; after N shows only the later ones and, with WEBSCOPE_LOG, the error lines the log wrote since that mark, so a click made with the browser's own tool can be read: payloads, click, payloads {after: N}.`,
+	"network": `  simulate {match, status, times?, method?, body?, delay?}: the next requests whose URL contains match answer HTTP status 400-599 without reaching the app, with body (a text or an object, 2000 characters at most) or a short default message, after delay milliseconds (10000 at most; none by default); {clear:true} cancels.
+payloads {limit?, match?, body?, index?, after?}: the requests the page sent and their answers, each numbered #N with the milliseconds it took (answered here, no snippet); match is a regex over "METHOD address", body a regex over what was sent and got, and both together keep the requests that fit (limit applies to those); index N gives that one request with its sent and got up to 8000 bytes. Before the list it names the requests repeated within a second (same address and body, or one per id) and those that took 2 s or more. The first line is "mark N", N the number of the last request; after N shows only the later ones and, with WEBSCOPE_LOG, the error lines the log wrote since that mark, so a click made with the browser's own tool can be read: payloads, click, payloads {after: N}.`,
 	"audit": `  audit {selector?}: what the page shows about itself, no reference screen: unrendered text ({{x}}, undefined, null, NaN, [object Object]), controls covered by another element, controls cut off by a container with overflow hidden/clip (clipped), boxes that hold more than they show and pages wider than the window (overflow), fields with no label, repeated labels, buttons with no name. A hint to look at, not a verdict; selector limits it to a part of the screen.
   frame {width, run?, selector?, keep?}: the current address in a frame of the same origin at width px (200-2000), and state or audit (run, audit by default) inside it, so the layout answers for that width as a phone would: the page cannot resize the real window. The frame goes away after the run (keep:true leaves it, {close:true} removes it). An app that refuses to be framed (X-Frame-Options, frame-ancestors) fails with a Next: resize the window by hand.
   shape {name, selector?}: saves what the screen, or only the part a CSS selector names, offers under a name (field labels and kinds, buttons, table columns, tabs, headings; no values) for parity.
@@ -111,6 +112,7 @@ type Capture struct {
 	O   bool   `json:"o,omitempty"` // an opaque answer (a no-cors request to another origin): its status is 0 but it did answer
 	Req string `json:"req"`
 	Res string `json:"res"`
+	A   int64  `json:"a,omitempty"` // when it was sent, milliseconds since 1970 by the page's clock; 0 from a helper that does not say it
 	D   int    `json:"d,omitempty"` // milliseconds from the send to the end of the answer; 0 when the page did not measure it
 }
 
@@ -461,6 +463,13 @@ func (p *Tool) handler() http.Handler {
 			http.Error(w, "status must be 400-599", http.StatusBadRequest)
 			return
 		}
+		if ms, _ := strconv.Atoi(r.URL.Query().Get("delay")); ms > 0 {
+			select {
+			case <-time.After(time.Duration(min(ms, maxSimDelay)) * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		if b := r.URL.Query().Get("body"); b != "" && len(b) <= 2000 {
@@ -601,8 +610,10 @@ func (p *Tool) payloads(args map[string]any) string {
 	if after >= 0 && after < first-1 {
 		fmt.Fprintf(&b, "requests #%d to #%d were dropped (only the last %d are kept)\n", after+1, first-1, maxCaptures)
 	}
-	if s := problems(kept); s != "" {
-		b.WriteString(s + "\n")
+	for _, s := range []string{problems(kept), timing(kept)} {
+		if s != "" {
+			b.WriteString(s + "\n")
+		}
 	}
 	if p.refused { // the origin itself is not repeated: it comes from the browser, and page(state) says "This tab is X" when it differs
 		fmt.Fprintf(&b, "(requests from another origin were refused: the tab's address must be one of those in WEBSCOPE_APP_URL, %s; restart the server after changing it. Only the tab's origin counts: the address of the API the app calls need not be listed. page(state) says which address the tab has)\n", strings.Join(p.origins(), ", "))
