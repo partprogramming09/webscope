@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.62 — 2026-12-23
+
+**`code access {module}` says which login and which permission each Laravel endpoint asks for, and lists apart the ones where none was seen.**
+
+- **Who may call it (`access.go`, `access_read.go`).** A screen that hides a button does not protect the endpoint behind it, and seeing that took opening the provider, the route file, the controller and its service for each route. `access` follows that chain and puts each endpoint in one of five groups, writes first. With no module it gives one line of counts per module.
+- **It does not accuse.** The words are «not seen», never «open». A middleware written as a closure or held in a variable, or a route file whose loader was not found, goes to «not read whole» with the part named. A 403 with no permission question near goes apart, since it may be a rule of the business. With no login, the line says what else can refuse (a token, a signature).
+- **The front.** A module that hides something with `can(…)` and calls a write with no permission seen is named. Which button calls which endpoint is not read.
+- **What a client may notice.** A new action and its line in `help`; the description of `code` names it. The other actions answer as before.
+- **Checked:** a table of 44 forms, healthy ones included (for another method, in a comment, a group that closed before, `authorize()` that returns true, a permission two calls away). On a real backend, 1102 routes in about 2 s, and 21 of them, picked at random, read by hand: that showed a middleware that looks at the user counted as login only, and a password comparison called a signature; both are fixed. Not checked: against `artisan route:list`, since the PHP of the machine is older than that project asks for; a call with a user who lacks the permission; a standard Laravel beyond the tests.
+
 ## 0.7.61 — 2026-12-23
 
 **`page payloads` names repeated and slow requests, and `click {times: 2}` tries a double click.**
