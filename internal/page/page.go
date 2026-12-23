@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -78,7 +79,7 @@ Actions by topic (help {topic} gives the arguments of each):
 Writes only with the user's approval, and rows prefixed ZZ_.`
 
 var helpTopics = map[string]string{
-	"screen": `state|find|read|fill|click|press|simulate|open|options|audit|frame|shape|batch: return a snippet; run it with javascript_tool, its value is the answer.
+	"screen": `state|find|read|fill|click|press|simulate|open|options|audit|frame|shape|batch: return a snippet; run it with javascript_tool, its value is the answer. await:false (in args, any of them) leaves out the leading await, for a browser tool that says «await is not defined» and waits for a promise by itself.
   batch {steps:[{action, args?}, …], keepGoing?}: several of those actions in ONE snippet (one call instead of two per action); the answers come back numbered, a failed step stops the rest unless keepGoing, and no step starts after 38 s (javascript_tool gives about 45 s). payloads, parity, download and verify are answered by the server: call them apart.
   options {field, match?, max?, fresh?}: the choices of a select or of a Vuetify, select2 or chosen menu, without choosing one: all of a native select, and of a menu the rows seen while it scrolls (an autocomplete is searched with match); only those that contain match, up to max (30). A menu read to its end is remembered 2 minutes (the answer says how old it is): fresh:true reads it again.
   open {path}: goes to a router path from code map (/pricing/sales-tariffs) through the app's own router, which adds the tenant prefix; a path that no route owns is refused with the similar ones, and a redirect (login) is told. It waits for the screen to draw (the requests it sent answered and its text still), so the next step finds the data. Never type the URL of a screen by hand.
@@ -86,7 +87,7 @@ var helpTopics = map[string]string{
   find {text|regex, max?}: only the fields, buttons and texts that match, each with a ref (f3 a field, b5 a button, by place on the screen as it is now) and the card or dialog it is in. fill takes a ref as the name ({f3:"x"}) and click as {ref:"b5"}: for fields that share a name and have no id.
   read {selector?, max?}: max is characters. Text of the first match, or of the page.
   fill {fields:{label:value}} or {label:value}: by label, name, placeholder or id (a name that fits several fields fills the first, a dialog's before the page's, and the answer warns and lists the others: use an id, or the name with #2 for the second, #3…; a ref from find such as f3; or "css:" and a selector, such as "css:[data-variacion=3]", for fields with no label or id); true/false for checkboxes; select by option text; Vuetify, select2 (remote data too: it searches in the menu) and chosen menus too, named as their select; a rich-text editor (contenteditable) by its aria-label or id, or as "editor" when it has neither.
-  click {text}, {selector} or {ref} (a text that belongs to no button is found as a plain element); press {key, selector?}: both then say what happened (requests with status, new alerts, errors and console errors, URL change, or "No effect seen"; with WEBSCOPE_LOG set, a status 0 or 5xx adds the last error lines of the backend log).
+  click {text}, {selector} or {ref} (a text that belongs to no button is found as a plain element); press {key, selector?}: both then say what happened (requests with status, new alerts, errors and console errors, URL change, or "No effect seen"; click also says when another element covers the control, which a script's click ignores and a person's does not; with WEBSCOPE_LOG set, a status 0 or 5xx adds the last error lines of the backend log).
 upload {path, field|ref|css?}: attaches a file to an <input type=file> and fires its input and change events (a file under the temp folder or WEBSCOPE_UPLOADS, 5 MB at most, never a hidden or .env file); field names the input by its label, name or id, ref by f<N> from find, css by a selector; with only one file input on the page none is needed. It does not press the save button.
 result {offset?}: javascript_tool shows only 1000 characters of what a snippet returns and blocks a text that has an = together with a ; or an & (a=1&b=2, a=1;b=2, id=a1 y; z). When an answer is longer, or has them, the snippet returns a short one that ends «page(result) gives all» (query values hidden, ; and & changed) and the helper keeps the whole answer: result gives it, in parts (answered here, no snippet).`,
 	"network": `  simulate {match, status, times?, method?, body?}: the next requests whose URL contains match answer HTTP status 400-599 without reaching the app, with body (a text or an object, 2000 characters at most) or a short default message; {clear:true} cancels.
@@ -312,7 +313,17 @@ func (p *Tool) answer(in input.Args) (string, error) {
 			return "", err
 		}
 	}
-	return snippetBoot(in.Action, args, p.bootURL())
+	bare := false
+	if v, ok := args["await"].(bool); ok { // an option of the snippet, not of the action
+		bare = !v
+		args = maps.Clone(args)
+		delete(args, "await")
+	}
+	js, err := snippetBoot(in.Action, args, p.bootURL())
+	if bare {
+		js = strings.TrimSpace(strings.TrimPrefix(js, "await"))
+	}
+	return js, err
 }
 
 // bootURL is the address of the helper script for a page that lost it, or "" when WEBSCOPE_APP_URL is not set or the listener cannot start.
