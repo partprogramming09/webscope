@@ -36,10 +36,12 @@
   let chained = false; // set when a call to the listener's address reaches the helper's fetch: a fetch that replaced it still calls it
   const log = []; // the last 200 requests with their status, for the effect of an action
   let seq = 0, pending = 0;
-  const report = (c, counted) => {
+  const answered = {}; // for each origin, whether its last request was answered, and that request
+  const report = (c, counted, cancelled) => {
     if (counted) pending = Math.max(0, pending - 1);
     try {
       const u = new URL(c.u, location.href);
+      if (!cancelled) answered[u.origin] = { ok: !!c.o || (c.s > 0 && c.s < 500), host: u.hostname, t: c.m + ' ' + u.pathname + ' ' + (c.s || '0 (no answer)') + ' from ' + u.origin };
       log.push({ i: seq++, w: /^(GET|HEAD|OPTIONS)$/.test(c.m) ? '' : c.m + ' ' + u.pathname, k: u.search + '\n' + c.req, t: c.m + ' ' + u.pathname + ' ' + (c.o ? 'opaque (no-cors: its status cannot be read)' : c.s === 0 ? '0 (no answer)' : c.s) }); // no query string: it can hold a token, and payloads still shows the whole address
       if (log.length > 200) log.shift();
     } catch (e) { /* an address that does not parse is left out of the log */ }
@@ -79,7 +81,7 @@
     try {
       res = await realFetch(input, init);
     } catch (e) {
-      report({ m, u, a, s: 0, req, res: String(e), d: Math.round(performance.now() - t0) }, true);
+      report({ m, u, a, s: 0, req, res: String(e), d: Math.round(performance.now() - t0) }, true, !!e && e.name === 'AbortError');
       throw e;
     }
     res.clone().text().then(res_ => report({ m, u, a, s: res.status, req, res: res_, o: res.type === 'opaque' || res.type === 'opaqueredirect', d: Math.round(performance.now() - t0) }, true)).catch(() => { pending = Math.max(0, pending - 1); });
@@ -102,10 +104,12 @@
         x.withCredentials = false;
       }
       const t0 = performance.now(), a = Date.now();
+      let cancelled = false;
       pending++;
+      x.addEventListener('abort', () => { cancelled = true; });
       x.addEventListener('loadend', () => {
         const text = x.responseType === '' || x.responseType === 'text' ? x.responseText : kind(x.response);
-        report({ m: c.m, u: c.u, a, s: x.status, req: c.req, res: text, d: Math.round(performance.now() - t0) }, true);
+        report({ m: c.m, u: c.u, a, s: x.status, req: c.req, res: text, d: Math.round(performance.now() - t0) }, true, cancelled);
       });
     }
   };
@@ -187,6 +191,27 @@
   // an error page is short: a long screen that mentions these words is not one
   const SHORT_PAGE = 300;
   const looksNotFound = () => NOT_FOUND.test([document.title, ...texts('h1,h2,h3')].join(' ')) || (norm(document.body.innerText || '').length < SHORT_PAGE && NOT_FOUND.test(document.body.innerText || ''));
+  // An app that cannot load its settings, or a record, draws its not-found page on a good address: these tell that from a wrong address.
+  // ownRoute: the path the router is at when one of its routes owns it, '' when none does, null when that cannot be told.
+  const ownRoute = () => {
+    try {
+      const r = routerOf(), path = r.currentRoute.value.path, m = r.resolve(path).matched;
+      if (!m.length || m.some(x => /pathMatch/.test(x.path))) return '';
+      return m.some(x => /\(\.[*+]\)/.test(x.path)) || /404|not-?found/i.test(path) ? null : path; // a route that takes anything, or the not-found page's own, proves nothing
+    } catch (e) { return null; }
+  };
+  const LOCAL = /^(127\.0\.0\.1|\[::1\]|(.+\.)?localhost)$/;
+  const site = h => (LOCAL.test(h) ? 'local' : /^[\d.]+$|:/.test(h) ? h : h.split('.').slice(-2).join('.'));
+  // a blocked tracker of another site is not the app's API
+  const unanswered = () => Object.values(answered).filter(x => !x.ok && site(x.host) === site(location.hostname)).map(x => x.t);
+  const notFoundWhy = opened => {
+    const route = ownRoute(), bad = route === '' ? [] : unanswered();
+    const is = route ? '«' + route + '» is a route of this app' : '';
+    const join = opened ? '; ' : ', but ';
+    if (bad.length) return join + (is ? is + ' and' : 'the address may be right:') + ' its server failed: ' + bad.slice(0, 3).join(' | ') + '. Next: get that server to answer, reload the page and call page(state) again; do not change the address before that.';
+    if (is) return join + is + ': the address is right and something else failed, such as an API that is down, a record that does not exist or a permission. Next: ' + (opened ? '' : 'page(open {path}) with that path repeats its requests, then ') + 'page(payloads) shows how they were answered.';
+    return ' (the title, a heading or a short page says not found): this is not the screen asked for. Next: page(open {path}) goes through the app router and adds the tenant prefix (/demo/…); do not type the address by hand.';
+  };
   // lines keeps whole lines up to max characters and says how many it left out, instead of cutting one in the middle.
   const lines = (l, max) => {
     let n = 0;
@@ -198,7 +223,7 @@
 
   const state = a => {
     const out = ['URL: ' + showAddress(location), 'Title: ' + norm(document.title)];
-    if (looksNotFound()) out.unshift('Looks like a 404 page of the app (the title, a heading or a short page says not found): this is not the screen asked for. Next: page(open {path}) goes through the app router and adds the tenant prefix (/demo/…); do not type the address by hand.');
+    if (looksNotFound()) out.unshift('Looks like a 404 page of the app' + notFoundWhy());
     if (wrongOrigin()) out.push('Warning: ' + wrongOrigin());
     // what the next step depends on comes first, so a cut by max drops the long lists and not the dialog, the notices or the buttons
     const dlg = all('[role=dialog],dialog[open]')[0];
@@ -747,7 +772,7 @@
     return r.push(path).then(async () => {
       await settle();
       const now = r.currentRoute.value.fullPath;
-      return 'opened ' + now + (now === res.fullPath ? '' : ' (redirected from ' + res.fullPath + ': session or permission?)');
+      return 'opened ' + now + (now === res.fullPath ? '' : ' (redirected from ' + res.fullPath + ': session or permission?)') + (looksNotFound() ? ', but the screen looks like a 404 page of the app' + notFoundWhy(true) : '');
     });
   };
 

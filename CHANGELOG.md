@@ -2,6 +2,17 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.65 — 2026-12-23
+
+**`page state` and `page open` tell a wrong address from an API that does not answer.**
+
+- **What was wrong (`page.js`).** An app that cannot load its settings may draw its not-found page on every address. `state` saw that page and advised changing the address, which was right, while the API was down. `open` said «opened /crm/dashboard» with that page on the screen.
+- **What it says now.** When a Vue Router route owns the address, the first line says so and that something else failed. When the last request to a server of the app got no answer or a 5xx, it names the request and the server. An address no route owns keeps the old advice, also with the API down. `open` says when it ends on that page.
+- **What it leaves out.** A server that answered later, a request the app cancelled, a server of another site (a blocked tracker), and routes that prove nothing (one that takes anything, the not-found page's own).
+- **What a client may notice.** The first line of `state` on such a page still starts with «Looks like a 404», with another ending. `open` may add a sentence after «opened …».
+- **Limit.** Requests sent before the helper loaded are not seen: the first `state` says the address is right, and `open` then shows which request fails. Without a Vue Router the first `state` gives the old advice.
+- **Checked:** 15 kinds of not-found page in real Chrome, 6 of them failing before, plus a normal screen with a dead API and `open` on both. On a real Laravel and Vue application, with its API down and with it up. The whole suite with `-race`. Not checked: a front in another framework.
+
 ## 0.7.64 — 2026-12-23
 
 **The README says what works today and where it was checked, in both languages, and the server's instructions name `access`.**
