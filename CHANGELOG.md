@@ -2,6 +2,26 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.64 — 2026-12-23
+
+**The README says what works today and where it was checked, in both languages, and the server's instructions name `access`.**
+
+- **README (`README.md`, `README.es.md`).** They said `map`, `contract`, `flows` and `cases` were tied to Laravel and Vue, though the code has read seven more backends and six more fronts for a while. A new table says what each part works with and whether that was seen on a real application or only on small test projects, with what is not built. There is a diagram of how the parts talk, and the steps for Orca's browser. The Spanish one also lacked `access`, PostgreSQL, SQL Server and tenants.
+- **Instructions (`main.go`).** The text a client gets on connecting listed the actions of `code` without `access`.
+- **Docs and plugin settings.** `docs/usage.md`, `docs/reference.md` and the folder settings of the plugin name the same stacks.
+- **What a client may notice.** The longer instructions. No tool answers differently.
+- **Checked:** `map`, `map_back`, `contract`, `flows` and `cases` run on ten minimal projects, one for each backend and front of the table except standard Laravel and templates, which the test suite covers. That showed that the buttons and permissions of a screen are read only from Vue modules, and the README says so. Both diagrams drawn. Not checked: the Orca steps on a real application.
+
+## 0.7.63 — 2026-12-23
+
+**`code contract` finds the calls of every front, not only those in `.ts` and `.vue` files.**
+
+- **What was wrong (`contract.go`).** On a front that is not made of Vue modules, `contract` looked for calls with the reader of Vue modules, which opens only `.ts` and `.vue`. The same `axios.post` gave the right differences in a `.ts` and «no call to this endpoint» in a `.tsx`, `.jsx` or `.js`: a React or Next project looked as if it called nothing. Now each front is read by its own adapter, the one `map` and `map_back` already used.
+- **More ways to send (`contract_front.go`).** The fields are also read from `fetch`, `$fetch` and `useFetch` (`body`, with or without `JSON.stringify`), `ky` (`json`) and a client with a name of the project's own (`axios.create`, Angular's `HttpClient`). A type declared in a `.tsx` is found. Options that arrive in a spread or a variable go to `incomplete`.
+- **What is left out.** Tests, stories and mocks (`http.post('/api/x', handler)` is how a mock server is written), and a call on a line that is only a comment. An apostrophe in the text of a screen (`Don't`) no longer hides the code after it.
+- **What a client may notice.** «no call to this endpoint in WEBSCOPE_FRONT» now ends with which files were read. Fronts other than Vue modules get answers where they had none.
+- **Checked:** 13 fronts and ways to call, all failing before, 8 healthy or unreadable cases that must not raise a difference, and a field that is itself named `json`. With the built binary on minimal projects: React against Express, Nest, Django, FastAPI, ASP.NET and Spring, and Express against standard Vue, Next, Nuxt and Angular, each naming the two planted mistakes. On a real Laravel and Vue project, 80 endpoints answered before and after: the only change is the new ending of the «no call» line. The whole suite with `-race`. Not checked: a real React, Next, Nuxt or Angular application.
+
 ## 0.7.62 — 2026-12-23
 
 **`code access {module}` says which login and which permission each Laravel endpoint asks for, and lists apart the ones where none was seen.**

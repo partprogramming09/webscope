@@ -179,17 +179,11 @@ func (c *Tool) frontSide(routes []backRoute, route backRoute, rs ruleSet) []stri
 		return []string{"front: " + err.Error()}
 	}
 	st := c.stack()
-	callRoot := base
-	var (
-		mods  map[string]*frontModule
-		names []string
-	)
-	if st.Front.Name() == "templates" {
-		callRoot = froot
-		mods, names, err = (templatesStd{}).Modules(froot)
-	} else {
-		mods, names, err = indexModules(base)
+	callRoot := froot // the other fronts keep their calls anywhere, even with a src/modules folder
+	if st.Front.Name() == "vue-modules" {
+		callRoot = base
 	}
+	mods, names, err := st.Front.Modules(callRoot)
 	if err != nil {
 		return []string{"front: " + err.Error()}
 	}
@@ -215,7 +209,7 @@ func (c *Tool) frontSide(routes []backRoute, route backRoute, rs ruleSet) []stri
 			}
 			file, ln := splitWhere(where)
 			path := filepath.Join(callRoot, file)
-			if !strings.HasPrefix(path, callRoot+string(filepath.Separator)) {
+			if !strings.HasPrefix(path, callRoot+string(filepath.Separator)) || testFile.MatchString(file) || commentedOut(path, ln) {
 				continue
 			}
 			if cm == "GET" || cm == "DELETE" {
@@ -247,9 +241,37 @@ func (c *Tool) frontSide(routes []backRoute, route backRoute, rs ruleSet) []stri
 		}
 	}
 	if len(out) == 0 {
-		return []string{"front: no call to this endpoint in WEBSCOPE_FRONT"}
+		return []string{"front: no call to this endpoint in WEBSCOPE_FRONT" + searched(st.Front, froot, callRoot)}
 	}
 	return out
+}
+
+// testFile is a test, a story or a mock: its calls are not made by a screen (http.post('/api/x', handler) is how a mock server is written).
+var testFile = regexp.MustCompile(`\.(?:test|spec|stories|cy)\.[jt]sx?$|(?:^|/)(?:__tests__|__mocks__|mocks)/`)
+
+// commentedOut is true when line n of a script is only a comment: the call written there is never made.
+func commentedOut(path string, n int) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil || isTemplateFile(path) {
+		return false
+	}
+	text := blankComments(string(raw), false)
+	from := lineOffset(text, n)
+	return from < len(text) && strings.TrimSpace(text[from:lineEnd(text, from)+1]) == ""
+}
+
+// searched says which files were read when no call was found: a call in any other file would not be seen.
+func searched(front Frontend, froot, root string) string {
+	switch front.Name() {
+	case "templates":
+		return " (the forms of its templates were read)"
+	case "vue-modules":
+		if root != froot {
+			return " (the .ts and .vue files of " + relTo(froot, root) + " were read)"
+		}
+		return " (its .ts and .vue files were read)"
+	}
+	return " (its .js, .jsx, .ts, .tsx and .vue files were read, tests and mocks left out)"
 }
 
 // splitWhere splits "file:line".

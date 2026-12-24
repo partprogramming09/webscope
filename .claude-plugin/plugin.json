@@ -1,7 +1,7 @@
 {
   "name": "webscope",
   "displayName": "webscope",
-  "version": "0.7.62",
+  "version": "0.7.64",
   "description": "Test a web app with few tokens: read-only SQL, screen tests in Chrome, sent-vs-saved checks and code maps.",
   "author": {
     "name": "partprogramming09"
@@ -44,12 +44,12 @@
     "backend": {
       "type": "string",
       "title": "Backend folder",
-      "description": "Folder with the project's PHP (Laravel). Enables code."
+      "description": "Folder of the backend's source code. Enables code."
     },
     "front": {
       "type": "string",
       "title": "Front folder",
-      "description": "Folder of the Vue front. Enables code map, map_back and contract."
+      "description": "Folder of the front (Vue, React, Next, Nuxt, Angular). Enables code map, map_back and contract."
     },
     "legacy": {
       "type": "string",

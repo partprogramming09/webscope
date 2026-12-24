@@ -28,7 +28,7 @@ The `page` tests open a real Chrome: they use `WEBSCOPE_CHROME` if set, else Goo
 
 - The server never writes to the database. Test writes go through the screen, on rows prefixed `ZZ_`.
 - Four tools at most. `tools/list` has a byte budget that `main_test.go` checks; every version measures it again.
-- `query` and `page` serve any project: they are tested with SQLite and with a page without Vuetify, and carry no names of a particular application. Stack-bound actions (`map`, `map_back`, `flows`, `cases`, `access`, `legacy`) each live in their own file.
+- `query` and `page` serve any project: they are tested with SQLite and with a page without Vuetify, and carry no names of a particular application. Stack-bound actions (`map`, `map_back`, `contract`, `flows`, `cases`, `access`, `legacy`) each live in their own file.
 - Errors read `Failed: <what happened>. Next: <what to do>.`
 - The tool reports, the model decides: webscope labels only facts it can check itself and never blocks an action. A new action is optional: not calling it changes nothing.
 - Answers are capped and say what they left out.
