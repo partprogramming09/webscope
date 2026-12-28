@@ -32,7 +32,7 @@ func TestEveryActionOfPageIsDocumentedInATopic(t *testing.T) {
 		}
 		all.WriteString(out + "\n")
 	}
-	for _, a := range []string{"state", "find", "read", "fill", "click", "press", "options", "open", "batch", "upload", "payloads", "simulate", "result", "audit", "shape", "parity", "download", "verify"} {
+	for _, a := range []string{"state", "find", "read", "fill", "click", "press", "options", "open", "batch", "upload", "payloads", "simulate", "result", "audit", "health", "shape", "parity", "download", "verify"} {
 		// the line of an action starts with its name (or the list state|find|… of the actions that return a snippet)
 		if !regexp.MustCompile(`(?m)^\s*(?:[a-z]+\|)*` + a + `(?:\|[a-z]+)*[ {:]`).MatchString(all.String()) {
 			t.Errorf("no topic has a line for %s", a)

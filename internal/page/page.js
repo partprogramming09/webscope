@@ -889,7 +889,121 @@
     fs.filter(real).forEach(e => { const l = lower(labelOf(e)); if (l) seen[l] = [...(seen[l] || []), labelOf(e)]; });
     add('same label', Object.values(seen).filter(v => v.length > 1).map(v => v[0] + ' x' + v.length));
     add('no name', q(CLICKABLE).filter(e => !textOf(e)).map(e => tagId(e) + ' @ ' + where(e)));
-    return out.length ? out.join('\n') : 'No findings: no unrendered text, covered or clipped control, overflow, unlabeled field, repeated label or unnamed button.';
+    // broken images and empty SVGs
+    const brokenImg = [];
+    [...base.querySelectorAll('img')].slice(0, 500).forEach(e => {
+      if (e.closest('[aria-hidden=true],[inert]')) return;
+      const s = getComputedStyle(e);
+      if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) === 0) return;
+      if (e.complete && e.naturalWidth === 0 && (e.currentSrc || e.getAttribute('src'))) {
+        brokenImg.push(tagId(e) + ' "' + clip(e.getAttribute('alt') || e.getAttribute('src') || '', 30) + '"');
+      }
+    });
+    add('broken img', brokenImg);
+    const emptySvg = [];
+    [...base.querySelectorAll('svg')].slice(0, 500).forEach(e => {
+      if (e.closest('[inert]')) return;
+      const s = getComputedStyle(e), r = e.getBoundingClientRect();
+      if (s.display === 'none' || s.visibility === 'hidden' || r.width < 8 || r.height < 8) return;
+      if (!e.querySelector('path,circle,rect,line,polygon,polyline,ellipse,text,use,image,foreignObject') && !norm(e.textContent)) {
+        emptySvg.push(tagId(e) + ' @ ' + where(e));
+      }
+    });
+    add('empty svg', emptySvg);
+    // visible loaders/skeletons with no in-flight requests
+    const stuck = [];
+    if (pending === 0) {
+      const LOADERS = '[role=progressbar],[aria-busy=true],.v-progress-circular,.v-progress-linear,.v-skeleton-loader,.spinner-border,.spinner-grow,.ant-spin-spinning,.el-loading-mask';
+      [...base.querySelectorAll(LOADERS)].slice(0, 200).forEach(e => {
+        if (e.closest('[aria-hidden=true],[inert]') || !vis(e)) return;
+        if (e.getAttribute('role') === 'progressbar') {
+          const now = e.getAttribute('aria-valuenow'), max = e.getAttribute('aria-valuemax') || '100';
+          if (now !== null && now !== '' && Number(now) >= Number(max)) return;
+        }
+        if (stuck.some(x => x.e.contains(e))) return;
+        stuck.push({ e, t: tagId(e) + ' @ ' + where(e) });
+      });
+    }
+    add('stuck loader', stuck.map(x => x.t));
+    // unreadable contrast (<2.0:1 against a solid opaque background) and overlapping text blocks
+    const parseRGB = c => {
+      const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(c || '');
+      return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null;
+    };
+    const lum = ([r, g, b]) => {
+      const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const bgOf = e => {
+      for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (s.backgroundImage && s.backgroundImage !== 'none') return null;
+        const bg = parseRGB(s.backgroundColor);
+        if (bg && bg[3] >= 0.9) return bg;
+      }
+      return [255, 255, 255, 1];
+    };
+    const textNodes = [];
+    const tw2 = document.createTreeWalker(base, NodeFilter.SHOW_TEXT);
+    for (let n = tw2.nextNode(); n && textNodes.length < 400; n = tw2.nextNode()) {
+      const p = n.parentElement, t = norm(n.nodeValue);
+      if (!t || !p || p.closest('script,style,noscript,textarea,template,[aria-hidden=true],[inert]') || !vis(p)) continue;
+      if (p.disabled || p.closest(':disabled,[aria-disabled=true]')) continue;
+      const s = getComputedStyle(p), r = p.getBoundingClientRect();
+      if (parseFloat(s.opacity) < 0.5 || r.width < 4 || r.height < 4) continue;
+      textNodes.push({ p, t, s, r });
+    }
+    const lowC = [], seenC = new Set();
+    textNodes.forEach(({ p, t, s }) => {
+      if (seenC.has(p)) return;
+      seenC.add(p);
+      const fg = parseRGB(s.color), bg = bgOf(p);
+      if (!fg || fg[3] < 0.9 || !bg) return;
+      const l1 = lum(fg), l2 = lum(bg), ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      if (ratio < 2.0) lowC.push(tagId(p) + ' "' + clip(t, 24) + '" (' + ratio.toFixed(1) + ':1)');
+    });
+    add('low contrast', lowC);
+    const tBoxes = [], seenT = new Set();
+    textNodes.forEach(({ p, t, s, r }) => {
+      if (seenT.has(p) || s.position === 'fixed' || r.width < 8 || r.height < 8) return;
+      if (!/^(H[1-6]|P|SPAN|LABEL|A|LI|TD|TH|DIV)$/.test(p.tagName)) return;
+      seenT.add(p);
+      tBoxes.push({ p, t, r, m: !!p.closest(MODAL) });
+    });
+    const tOv = [];
+    for (let i = 0; i < tBoxes.length && tOv.length < 10; i++) {
+      for (let j = i + 1; j < tBoxes.length && tOv.length < 10; j++) {
+        const a = tBoxes[i], b = tBoxes[j];
+        if (a.m !== b.m || a.p.contains(b.p) || b.p.contains(a.p)) continue;
+        const ox = Math.max(0, Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left));
+        const oy = Math.max(0, Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top));
+        if (ox < 4 || oy < 4) continue;
+        const area = Math.min(a.r.width * a.r.height, b.r.width * b.r.height);
+        if (area > 0 && (ox * oy) / area > 0.25) {
+          tOv.push(tagId(a.p) + ' "' + clip(a.t, 18) + '" / ' + tagId(b.p) + ' "' + clip(b.t, 18) + '"');
+        }
+      }
+    }
+    add('text overlap', tOv);
+    return out.length ? out.join('\n') : 'No findings: no unrendered text, covered or clipped control, overflow, broken media, stuck loader, low contrast, overlapping text, unlabeled field, repeated label or unnamed button.';
+  };
+
+  // health combines console errors, failed/slow/repeated requests, backend log errors and visual audit in one short answer
+  const health = async a => {
+    const parts = [];
+    const errs = clog.filter(e => /^(error|uncaught):/.test(e.t));
+    if (errs.length) parts.push('Console errors (' + errs.length + '): ' + errs.slice(-5).map(e => e.t).join(' | '));
+    try {
+      const r = await realFetch(cfg.base + '/health?t=' + cfg.t);
+      if (r.ok) {
+        const srv = (await r.text()).trim();
+        if (srv) parts.push(srv);
+      }
+    } catch (e) { /* listener unreachable */ }
+    const aud = audit(a || {});
+    if (aud.startsWith('Failed:')) return aud;
+    if (!aud.startsWith('No findings:')) parts.push('Audit:\n' + aud);
+    return parts.length ? parts.join('\n') : 'Healthy: no console errors, failed or slow requests, backend log errors, or audit findings.';
   };
 
   // shape keeps what the screen offers (no values) in the listener, under a name, for parity; the side menu, the top bar, the options of a list and the pagination are left out
@@ -1017,7 +1131,7 @@
     const cut = hid.lastIndexOf('\n', lim - 140), head = hid.slice(0, cut > 0 ? cut : lim - 140);
     return head + '\n(… ' + (r.length - head.length) + ' more chars: ' + note + 'javascript_tool cuts at 1000, page(result) gives all)';
   };
-  plain = { state: wrap(state, 'state'), find: wrap(find, 'find'), read: wrap(read, 'read'), fill: wrap(fill, 'fill'), click: wrap(click, 'click'), press: wrap(press, 'press'), upload: wrap(upload, 'upload'), simulate: wrap(simulate, 'simulate'), open: wrap(open, 'open'), options: wrap(options, 'options'), batch: wrap(batch, 'batch'), audit: wrap(audit, 'audit'), frame: wrap(frame, 'frame'), shape: wrap(shape, 'shape') };
+  plain = { state: wrap(state, 'state'), find: wrap(find, 'find'), read: wrap(read, 'read'), fill: wrap(fill, 'fill'), click: wrap(click, 'click'), press: wrap(press, 'press'), upload: wrap(upload, 'upload'), simulate: wrap(simulate, 'simulate'), open: wrap(open, 'open'), options: wrap(options, 'options'), batch: wrap(batch, 'batch'), audit: wrap(audit, 'audit'), health: wrap(health, 'health'), frame: wrap(frame, 'frame'), shape: wrap(shape, 'shape') };
   const stepLines = s => (s.match(/^\d+\. \w+: .*$/gm) || []).map(l => clip(l, 110)).join('\n');
   window.__ws = Object.fromEntries(Object.entries(plain).map(([k, f]) => [k, sink(f, k === 'batch' ? stepLines : null)]));
 })();

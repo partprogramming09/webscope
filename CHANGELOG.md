@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.67 — 2026-12-27
+
+**`page audit` detects broken images, empty SVGs, stuck loaders, unreadable contrast and overlapping text, and `page health` summarizes console, network, backend log and audit in one call.**
+
+- **Visual checks in `page audit` (`internal/page/page.js`).** Adds five objective text-only checks without screenshots: `broken img` (visible `<img>` with `naturalWidth === 0`), `empty svg` (visible `<svg>` ≥ 8×8 px with no shape/use/text children), `stuck loader` (visible spinner/skeleton/progressbar with 0 pending requests, skipping completed determinate progressbars), `low contrast` (WCAG luminance ratio `< 2.0:1` on visible leaf text over a solid opaque background, skipping disabled controls and gradient/image backgrounds), and `text overlap` (non-nested visible text blocks overlapping by > 25% of the smaller box).
+- **One-call triage (`page health`, `internal/page/page.js`, `internal/page/page.go`).** New snippet action `health {selector?}` (also usable in `batch`) combines `console.error`/uncaught exceptions, failed (4xx/5xx/status 0), repeated or slow requests, backend log error lines (`WEBSCOPE_LOG`, when a 5xx or status 0 occurred), and `audit` findings into one short answer. Answers `Healthy: …` when clean.
+- **What a client may notice.** `page audit` may report the five new categories and has a slightly longer `No findings:` line; `page(help, {topic: "audit"})` documents them and `health`. `tools/list` is unchanged (2132 bytes).
+- **Checked:** new Chrome tests in `internal/page/audit_visual_health_test.go` covering all 5 visual defects, their healthy counterparts (0 false positives), and clean vs broken `health` (with `WEBSCOPE_LOG`), failing before and passing after; `go vet ./...` and the full `-race` test suite. Not checked: real production screens with custom CSS loaders or dark-mode themes.
+
 ## 0.7.66 — 2026-12-27
 
 **`code(help)` adds goal-based playbooks (`debug`, `audit`, `db`, `security`), `page(help)` covers non-extension browser runners, and empty `page payloads` gives a `Next:` hint.**

@@ -47,7 +47,7 @@ const (
 )
 
 // snippetActions are the actions answered with a JavaScript snippet for javascript_tool. Anything else is answered here.
-var snippetActions = []string{"state", "find", "read", "fill", "click", "press", "simulate", "open", "options", "audit", "frame", "shape", "batch", "upload"}
+var snippetActions = []string{"state", "find", "read", "fill", "click", "press", "simulate", "open", "options", "audit", "health", "frame", "shape", "batch", "upload"}
 
 // stepActions are the snippet actions that a batch can run, one after the other, in the same snippet. An upload step is prepared in Go first (prepareBatchUploads).
 var stepActions = slices.DeleteFunc(slices.Clone(snippetActions), func(a string) bool { return a == "batch" })
@@ -75,7 +75,7 @@ load: one line of JavaScript; run it after /mcp (the port changes); other action
 Actions by topic (help {topic} gives the arguments of each):
   screen: state, find, read, fill, click, press, options, open, batch, upload, result. help {topic: "screen"}
   network: payloads, simulate. help {topic: "network"}
-  audit: audit, frame, shape, parity. help {topic: "audit"}
+  audit: audit, health, frame, shape, parity. help {topic: "audit"}
   proof: download, verify. help {topic: "proof"}
 Writes only with the user's approval, and rows prefixed ZZ_.`
 
@@ -93,7 +93,8 @@ upload {path, field|ref|css?}: attaches a file to an <input type=file> and fires
 result {offset?}: javascript_tool shows only 1000 characters of what a snippet returns and blocks a text that has an = together with a ; or an & (a=1&b=2, a=1;b=2, id=a1 y; z). When an answer is longer, or has them, the snippet returns a short one that ends «page(result) gives all» (query values hidden, ; and & changed) and the helper keeps the whole answer: result gives it, in parts (answered here, no snippet).`,
 	"network": `  simulate {match, status, times?, method?, body?, delay?}: the next requests whose URL contains match answer HTTP status 400-599 without reaching the app, with body (a text or an object, 2000 characters at most) or a short default message, after delay milliseconds (10000 at most; none by default); {clear:true} cancels.
 payloads {limit?, match?, body?, index?, after?}: the requests the page sent and their answers, each numbered #N with the milliseconds it took (answered here, no snippet); match is a regex over "METHOD address", body a regex over what was sent and got, and both together keep the requests that fit (limit applies to those); index N gives that one request with its sent and got up to 8000 bytes. Before the list it names the requests repeated within a second (same address and body, or one per id) and those that took 2 s or more. The first line is "mark N", N the number of the last request; after N shows only the later ones and, with WEBSCOPE_LOG, the error lines the log wrote since that mark, so a click made with the browser's own tool can be read: payloads, click, payloads {after: N}.`,
-	"audit": `  audit {selector?}: what the page shows about itself, no reference screen: unrendered text ({{x}}, undefined, null, NaN, [object Object]), controls covered by another element, controls cut off by a container with overflow hidden/clip (clipped), boxes that hold more than they show and pages wider than the window (overflow), fields with no label, repeated labels, buttons with no name. A hint to look at, not a verdict; selector limits it to a part of the screen.
+	"audit": `  audit {selector?}: what the page shows about itself, no reference screen: unrendered text ({{x}}, undefined, null, NaN, [object Object]), controls covered by another element, controls cut off by a container with overflow hidden/clip (clipped), boxes that hold more than they show and pages wider than the window (overflow), broken images, empty SVGs, visible loaders/skeletons with no pending requests (stuck loader), unreadable text contrast (<2:1 on solid background), overlapping text blocks, fields with no label, repeated labels, buttons with no name. A hint to look at, not a verdict; selector limits it to a part of the screen.
+  health {selector?}: one-call triage combining console errors, failed (4xx/5xx/status 0), repeated or slow requests, backend log error lines (WEBSCOPE_LOG), and audit findings. Answers "Healthy: …" when nothing is wrong.
   frame {width, run?, selector?, keep?}: the current address in a frame of the same origin at width px (200-2000), and state or audit (run, audit by default) inside it, so the layout answers for that width as a phone would: the page cannot resize the real window. The frame goes away after the run (keep:true leaves it, {close:true} removes it). An app that refuses to be framed (X-Frame-Options, frame-ancestors) fails with a Next: resize the window by hand.
   shape {name, selector?}: saves what the screen, or only the part a CSS selector names, offers under a name (field labels and kinds, buttons, table columns, tabs, headings; no values) for parity.
 parity {a, b, kinds?}: compares two saved shapes (say the old and the new screen) and shows only what one has and the other lacks (a repeated name once, with ×N), and fields whose kind changed (answered here, no snippet); kinds "field,column" limits it, e.g. to leave out the step buttons of a wizard. parity {req_a, req_b, map?} compares instead the latest captured request that matches each ("POST save.php": the method, then a part of the address): status and the field names sent and received, never values; map {name in a: name in b} renames a's names first.`,
@@ -442,6 +443,45 @@ func (p *Tool) guard(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// healthRoute answers a short summary of failed/repeated/slow requests and backend log errors; empty when all is clean.
+func (p *Tool) healthRoute(w http.ResponseWriter, _ *http.Request) {
+	p.mu.Lock()
+	caps := slices.Clone(p.caps)
+	seq := p.seq
+	p.mu.Unlock()
+	first := seq - len(caps) + 1
+	var bad []string
+	serverFailed := false
+	for i, c := range caps {
+		if (c.S == 0 && !c.O) || c.S >= 400 {
+			bad = append(bad, fmt.Sprintf("#%d %s %s -> %d", first+i, oneLine(c.M), clip(oneLine(c.U), 80), c.S))
+		}
+		if (c.S == 0 && !c.O) || c.S >= 500 {
+			serverFailed = true
+		}
+	}
+	var out []string
+	if len(bad) > 0 {
+		shown := bad
+		if len(shown) > 5 {
+			shown = shown[len(shown)-5:]
+		}
+		out = append(out, fmt.Sprintf("Failed requests (%d): %s", len(bad), strings.Join(shown, " | ")))
+	}
+	for _, s := range []string{problems(caps), timing(caps)} {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	if serverFailed {
+		if lines := p.logLines(); lines != "" {
+			out = append(out, "Backend log:\n"+lines)
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	io.WriteString(w, strings.Join(out, "\n"))
+}
+
 func (p *Tool) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/page.js", p.guard(func(w http.ResponseWriter, _ *http.Request) {
@@ -457,6 +497,7 @@ func (p *Tool) handler() http.Handler {
 	mux.HandleFunc("/ping", p.guard(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	mux.HandleFunc("/log", p.guard(p.logRoute))
 	mux.HandleFunc("/logmark", p.guard(p.logMark))
+	mux.HandleFunc("/health", p.guard(p.healthRoute))
 	mux.HandleFunc("/sim", p.guard(func(w http.ResponseWriter, r *http.Request) {
 		status, err := strconv.Atoi(r.URL.Query().Get("status"))
 		if err != nil || status < 400 || status > 599 {
