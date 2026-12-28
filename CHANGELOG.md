@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.69 — 2026-12-27
+
+**`code contract` compares the return path on Laravel: backend response keys (`Resource` or `response()->json([...])`) against the frontend's TypeScript response type.**
+
+- **Backend response reader (`internal/code/contract_response.go`).** Reads Laravel API Resources (`new XxxResource`, `::make`, `::collection` → `toArray()` literal keys) and direct `response()->json([...])` arrays. Dynamic returns (`response()->json($model)`, `array_merge`, `parent::toArray`, `->toArray()`, spread `...`) are marked `incomplete` so no missing fields are ever invented.
+- **Frontend response generic reader (`internal/code/contract_response.go`).** Reads TypeScript response generics on `GET`/`POST`/`PUT`/`PATCH`/`DELETE` calls (`axios.get<Order>`, `http.get<Order[]>`, `$fetch<ApiResponse<Order>>`, etc.), unwrapping common wrappers (`Promise`, `AxiosResponse`, `ApiResponse`, `Array`, `[]`) and applying `axios-case-converter` snake_case normalization when present. Dynamic front types (`any`, `unknown`, `Record<...>`) are marked `incomplete`.
+- **Output (`internal/code/contract.go`).** Only shown when at least one front call declares a response generic (preserving existing output for untyped calls). Lists `expected by front, not in response:`, `near names:` (possible typos or case mismatches), `response matches front` when clean, and `incomplete:` when either side is dynamic.
+- **What a client may notice.** `code contract` on Laravel endpoints called with TypeScript response generics appends a `response …` block. `tools/list` is unchanged (2132 bytes).
+- **Checked:** new unit tests in `internal/code/contract_response_test.go` (Resource mismatch + near names, collection clean match, POST `response()->json([...])`, dynamic model return, `array_merge`/`parent::toArray` Resource, and `<any>` front type), `go vet ./...` and the full `-race` test suite. Not checked: live real-world Laravel + Vue projects beyond the test fixtures; non-Laravel backends.
+
 ## 0.7.68 — 2026-12-27
 
 **`code fields` reports primary keys, unique/regular indexes and foreign keys (outgoing and child tables), and `code contract limits` now supports PostgreSQL and SQL Server.**

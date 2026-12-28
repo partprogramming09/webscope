@@ -73,6 +73,7 @@ func (c *Tool) contractWith(ctx context.Context, args map[string]any) (string, e
 	}
 	var out []string
 	var rs ruleSet
+	var resp respShape
 	noneWhy := "no FormRequest or validate in the method"
 	if isNodeReader {
 		var label, fileLoc string
@@ -96,6 +97,7 @@ func (c *Tool) contractWith(ctx context.Context, args map[string]any) (string, e
 		if err != nil {
 			return "", err
 		}
+		resp, _ = responseFor(root, ctl, fn)
 	}
 	switch {
 	case rs.source == "":
@@ -130,7 +132,11 @@ func (c *Tool) contractWith(ctx context.Context, args map[string]any) (string, e
 			out = append(out, lim...)
 		}
 	}
-	return capOutHint(strings.Join(append(out, c.frontSide(routes, route, rs)...), "\n"), "the front calls that did not fit are left out"), nil
+	lines := append(out, c.frontSide(routes, route, rs)...)
+	if !isNodeReader {
+		lines = append(lines, c.responseSide(root, routes, route, resp)...)
+	}
+	return capOutHint(strings.Join(lines, "\n"), "the front calls that did not fit are left out"), nil
 }
 
 // pickRoute is the route with this method whose address fits path; a literal segment beats a parameter, and PATCH also takes a PUT route.
