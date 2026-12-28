@@ -454,7 +454,7 @@ func (p *Tool) healthRoute(w http.ResponseWriter, _ *http.Request) {
 	serverFailed := false
 	for i, c := range caps {
 		if (c.S == 0 && !c.O) || c.S >= 400 {
-			bad = append(bad, fmt.Sprintf("#%d %s %s -> %d", first+i, oneLine(c.M), clip(oneLine(c.U), 80), c.S))
+			bad = append(bad, fmt.Sprintf("#%d %s %s -> %d", first+i, oneLine(c.M), clip(oneLine(hideSecrets(c.U)), 80), c.S))
 		}
 		if (c.S == 0 && !c.O) || c.S >= 500 {
 			serverFailed = true
@@ -582,7 +582,7 @@ func (p *Tool) payloads(args map[string]any) string {
 			return fmt.Sprintf("Failed: no request #%v (%s). Next: page(payloads) lists them with their numbers.", f, kept)
 		}
 		c := p.caps[int(f)-first]
-		return fmt.Sprintf("#%d %s %s %d%s\nsent: %s\ngot: %s", int(f), oneLine(c.M), oneLine(c.U), c.S, took(c), clip(c.Req, detailClip), clip(c.Res, detailClip))
+		return fmt.Sprintf("#%d %s %s %d%s\nsent: %s\ngot: %s", int(f), oneLine(c.M), oneLine(hideSecrets(c.U)), c.S, took(c), clip(hideSecrets(c.Req), detailClip), clip(hideSecrets(c.Res), detailClip))
 	}
 	after := -1
 	if v, ok := args["after"]; ok && v != nil {
@@ -672,12 +672,12 @@ func (p *Tool) payloads(args map[string]any) string {
 		if c.O {
 			status = "opaque (no-cors: its status cannot be read)"
 		}
-		e := fmt.Sprintf("#%d %s %s %s%s\n", first+nums[i], clip(oneLine(c.M), 10), clip(oneLine(c.U), 300), status, took(c))
+		e := fmt.Sprintf("#%d %s %s %s%s\n", first+nums[i], clip(oneLine(c.M), 10), clip(oneLine(hideSecrets(c.U)), 300), status, took(c))
 		if c.Req != "" {
-			e += fmt.Sprintf("  sent: %s\n", oneLine(clip(c.Req, showClip)))
+			e += fmt.Sprintf("  sent: %s\n", oneLine(clip(hideSecrets(c.Req), showClip)))
 		}
 		if c.Res != "" {
-			e += fmt.Sprintf("  got: %s\n", oneLine(clip(c.Res, showClip)))
+			e += fmt.Sprintf("  got: %s\n", oneLine(clip(hideSecrets(c.Res), showClip)))
 		}
 		if b.Len()+len(e)+len(tail) > input.MaxAnswer {
 			fmt.Fprintf(&b, "(… %d more requests not shown: ask for fewer with limit)\n", len(list)-i)

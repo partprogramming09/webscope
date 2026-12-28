@@ -916,6 +916,8 @@
       const LOADERS = '[role=progressbar],[aria-busy=true],.v-progress-circular,.v-progress-linear,.v-skeleton-loader,.spinner-border,.spinner-grow,.ant-spin-spinning,.el-loading-mask';
       [...base.querySelectorAll(LOADERS)].slice(0, 200).forEach(e => {
         if (e.closest('[aria-hidden=true],[inert]') || !vis(e)) return;
+        const s = getComputedStyle(e), r = e.getBoundingClientRect();
+        if (s.visibility !== 'visible' || parseFloat(s.opacity) === 0 || r.width < 1 || r.height < 1) return;
         if (e.getAttribute('role') === 'progressbar') {
           const now = e.getAttribute('aria-valuenow'), max = e.getAttribute('aria-valuemax') || '100';
           if (now !== null && now !== '' && Number(now) >= Number(max)) return;
@@ -950,7 +952,7 @@
       if (!t || !p || p.closest('script,style,noscript,textarea,template,[aria-hidden=true],[inert]') || !vis(p)) continue;
       if (p.disabled || p.closest(':disabled,[aria-disabled=true]')) continue;
       const s = getComputedStyle(p), r = p.getBoundingClientRect();
-      if (parseFloat(s.opacity) < 0.5 || r.width < 4 || r.height < 4) continue;
+      if (s.visibility !== 'visible' || parseFloat(s.opacity) < 0.5 || r.width < 4 || r.height < 4) continue;
       textNodes.push({ p, t, s, r });
     }
     const lowC = [], seenC = new Set();

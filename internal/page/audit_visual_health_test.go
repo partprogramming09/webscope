@@ -58,6 +58,29 @@ func TestAuditFindsBrokenMediaStuckLoaderLowContrastAndTextOverlap(t *testing.T)
 	}
 }
 
+// A floating label is drawn twice and one of the two is hidden: nothing overlaps for the eye.
+func TestAuditIgnoresHiddenTextAndHiddenLoaders(t *testing.T) {
+	const field = `<div id=f1 style="position:relative;width:200px;height:40px;background:#fff"><label id=lab style="position:absolute;top:0;left:0;width:60px;height:20px;visibility:hidden">Estado</label><span id=val style="position:absolute;top:0;left:0;width:60px;height:20px">Activo</span></div>`
+	const faint = `<div id=f2 style="background:#fff"><p style="color:#f4f4f4;visibility:hidden">Hidden text</p></div>`
+	const loader = `<div id=f3><div role="progressbar" style="width:32px;height:32px;visibility:hidden"></div><div role="progressbar" style="width:200px;height:0"></div></div>`
+	const seen = `<div id=f4 style="visibility:hidden"><div style="position:relative;width:200px;height:40px;visibility:visible"><p id=s1 style="position:absolute;top:0;left:0;margin:0;width:120px;height:24px">One</p><p id=s2 style="position:absolute;top:2px;left:4px;margin:0;width:120px;height:24px">Two</p></div></div>`
+	out, _ := runSteps(t, func(load string) []string {
+		steps := []string{load}
+		for i, html := range []string{field, faint, loader, seen} {
+			steps = append(steps, fixtureStep(html), "window.__ws.audit({selector:'#f"+string(rune('1'+i))+"'})")
+		}
+		return steps
+	}, nil)
+	for i, bad := range map[int]string{2: "text overlap", 4: "low contrast", 6: "stuck loader"} {
+		if strings.Contains(out[i], bad+" (") {
+			t.Errorf("hidden content reported as %s: %s", bad, out[i])
+		}
+	}
+	if !strings.Contains(out[8], "text overlap (") {
+		t.Errorf("visible text inside a hidden box still overlaps: %s", out[8])
+	}
+}
+
 func TestHealthSummarizesCleanAndBrokenScreenInOneCall(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "laravel.log")
 	if err := os.WriteFile(logFile, []byte("[2026-12-27] ERROR: SQLSTATE[22001] Data too long for column 'notes'\n"), 0o600); err != nil {

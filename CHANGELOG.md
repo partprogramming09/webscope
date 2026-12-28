@@ -2,6 +2,18 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.70 — 2026-12-27
+
+**`code contract` reads the body an endpoint really returns, `page audit` leaves out what is hidden, and `page payloads` hides credentials.**
+
+- **False «not in response» (`internal/code/contract_response.go`).** The first `Resource` named anywhere in the method was taken for the whole answer. On a real Laravel and Vue application, 192 of 450 calls with a response type were reported with missing fields; at least 189 of those were wrong. Now each `return` of the method is read: `response([...])` and a plain array as well as `response()->json([...])`, a `Resource` inside an array as a value of it, and a `Resource` returned by itself with the `data` envelope Laravel adds (`links` and `meta` for a collection, and the keys of `additional()`).
+- **What it leaves out.** Returns with a 4xx or 5xx status and those of closures. Several good returns are read together; when they are of different kinds, or one cannot be read, the answer is `incomplete`. A field the front declares optional is listed apart, `optional in front, not in response:`, and is not a mismatch.
+- **Hidden text and loaders (`internal/page/page.js`).** Text with `visibility: hidden` was reported as `text overlap` or `low contrast` (Vuetify draws a floating label twice and hides one), and a hidden or zero-height progress bar as `stuck loader`.
+- **Credentials (`internal/page/secrets.go`).** `payloads` and the failed requests of `health` print `<hidden>` for fields named like a token, password, secret, API key or authorization, in JSON, forms and addresses, and for JWT and `Bearer` values anywhere. Empty values, nulls and numbers are shown. The capture keeps the value, so `check` compares as before.
+- **What a client may notice.** `contract` may say `envelope matches front (…)` and `optional in front, not in response: …`; `payloads` shows `<hidden>`. `tools/list` is unchanged.
+- **Limits.** The fields inside `data` are not compared. `JsonResource::withoutWrapping()` is not read. A credential under another name (a hash, a one-time code) is shown, and `check` prints the values that differ, credentials included. A call with a nested generic (`get<ApiResponse<Order>>`) is still not found by `contract`.
+- **Checked:** new tests, failing before; `go vet ./...` and the whole suite with `-race`. On the same application: 450 calls, none reported with a required field missing, and the envelopes of 6 lists compared with what the API answered. Not checked: an application that turns the envelope off.
+
 ## 0.7.69 — 2026-12-27
 
 **`code contract` compares the return path on Laravel: backend response keys (`Resource` or `response()->json([...])`) against the frontend's TypeScript response type.**
