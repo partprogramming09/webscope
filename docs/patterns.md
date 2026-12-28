@@ -42,6 +42,8 @@ Findings met while testing screens with webscope 0.5 (`query`, `page`, `check`, 
 
 | Pattern | How to recognize it | What to do | Seen |
 |---|---|---|---|
+| A rich-text editor drops the design | `page(paste)` on the editor answers `Lost: backgrounds 13→0…`; `check` finds nothing, because the page already sent it stripped | Try it on every editor of a migrated screen, with the longest real content; keep designed content out of the visual editor (code and preview), or refuse to open it there | measured |
+| HTML code pasted as text | `page(paste {as:"code"})` answers `Shown as text`; the user reports «it shows HTML» | Recognize a whole HTML block on paste and insert it as a design; look for rows already saved with `&lt;table` | measured |
 | Save without changes modifies data | `code snap` before, open the record and press «Edit» then save without touching anything, `code snap_diff` after: columns change (`'' → NULL`, a code replaced by a name) | The edit form sends a different representation than the create form (`MIA` against `Miami`); report it, it corrupts data on every untouched save | measured |
 | Untouched save is clean | `snap` before, open the record, save without changes, `snap_diff`: «no changes» (`charge-types`, a `PUT` whose `check` gives all fields equal) | Not a defect; it shows the contrast with the module where it does modify data | measured |
 | Same field, three representations | `check` shows `office  MIA  MIA  Miami` | A real difference when sent and stored agree and the read differs; a field the list names differently shows as `unread~`, not as an error | measured |

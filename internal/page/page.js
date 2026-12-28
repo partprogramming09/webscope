@@ -610,6 +610,61 @@
     return out.join('\n');
   };
 
+  // PASTE_SAMPLE is an e-mail layout: what a rich-text editor is most likely to drop without a word.
+  const PASTE_SAMPLE = '<table width="100%" bgcolor="#f3f2f3" style="background:#f3f2f3"><tbody><tr><td align="center" style="padding:20px"><table width="600" style="border-radius:6px"><tbody><tr>' +
+    '<td bgcolor="#132845" style="background:#132845;padding:12px;border-bottom:4px solid #f6b210"><p style="color:#f6b210">ZZ title {{ZZ_VAR}}</p><p><a href="https://example.com/">ZZ link</a></p></td></tr></tbody></table></td></tr></tbody></table>';
+  // pasteKinds counts, in a piece of HTML, what an editor may drop. The image that ProseMirror adds next to another one is its own, not content.
+  const pasteKinds = html => {
+    const b = new DOMParser().parseFromString(html, 'text/html').body, n = s => b.querySelectorAll(s).length;
+    const styled = re => [...b.querySelectorAll('[style]')].filter(e => re.test(e.getAttribute('style'))).length;
+    return {
+      whole: { tables: n('table'), images: n('img:not(.ProseMirror-separator)'), links: n('a[href]'), variables: (b.textContent.match(/\{\{[^{}]+\}\}/g) || []).length },
+      look: { backgrounds: [...b.querySelectorAll('*')].filter(e => e.hasAttribute('bgcolor') || /(^|;)\s*background(-color|-image)?\s*:/i.test(e.getAttribute('style') || '')).length,
+        spacing: styled(/(^|;)\s*padding(-\w+)?\s*:/i), borders: styled(/(^|;)\s*border-(left|right|top|bottom|radius)\s*:/i),
+        colors: [...b.querySelectorAll('*')].filter(e => (e.tagName === 'FONT' && e.hasAttribute('color')) || /(^|;)\s*color\s*:/i.test(e.getAttribute('style') || '')).length },
+      text: b.textContent
+    };
+  };
+  // paste pastes into a rich-text editor, as a person would, and compares what went in with what the editor holds. It saves nothing.
+  const paste = async a => {
+    const list = fields().filter(e => e.isContentEditable), name = a.ref || a.field;
+    const e = name ? pickField(String(name)).e : list[0];
+    if (!e) return fail((name ? 'no field answers to "' + name + '"' : 'no rich-text editor on the screen (one inside an iframe is not read)') + '. Next: page(state) lists the fields.');
+    if (!e.isContentEditable) return fail('"' + labelOf(e) + '" is not a rich-text editor. Next: use fill for a plain field.');
+    if (!name && list.length > 1) return fail(list.length + ' editors on the screen: ' + list.slice(0, 5).map(x => refOf(x) + ' ' + labelOf(x)).join(', ') + '. Next: name one with ref.');
+    const html = a.html === undefined ? PASTE_SAMPLE : String(a.html), code = a.as === 'code';
+    if (!html.trim()) return fail('html is empty. Next: leave it out to use the sample.');
+    const label = refOf(e) + ' ' + labelOf(e);
+    e.focus();
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+    await sleep(60); // an editor reads the new selection from an event that comes later
+    const before = e.innerHTML, dt = new DataTransfer(), src = pasteKinds(html);
+    dt.setData('text/plain', code ? html : src.text);
+    if (!code) dt.setData('text/html', html);
+    const taken = !e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await sleep(300);
+    // The browser pastes by itself only for a real key press: an editor that left the event to it gets the same content by command.
+    const byCommand = !taken && e.isConnected && e.innerHTML === before;
+    if (byCommand) { document.execCommand(code ? 'insertText' : 'insertHTML', false, html); await sleep(300); }
+    const head = label + ': pasted ' + html.length + ' characters as ' + (code ? 'code (plain text)' : 'html') + (byCommand ? ' (by command: the editor left the paste to the browser)' : '');
+    if (!e.isConnected || !vis(e)) return head + '. The editor left the screen after the paste. Next: page(state) to see what took its place.';
+    if (e.innerHTML === before) return fail(head + ', and the editor did not change. Next: paste by hand, or check that it is not read-only.');
+    const got = pasteKinds(e.innerHTML), lost = [], fewer = [], kept = [];
+    if (/<\/?(table|td|tr|div|p|span|style)\b[^>]*>/i.test(got.text) && !/<\/?(table|td|tr|div|p|span|style)\b[^>]*>/i.test(src.text)) {
+      return head + '. Shown as text: a person sees the HTML code, not the design.\nNothing was saved: reload the page to discard it.';
+    }
+    for (const [group, strict] of [['whole', true], ['look', false]]) for (const [k, n] of Object.entries(src[group])) {
+      if (!n) continue;
+      const m = got[group][k], t = k + ' ' + n + '→' + m;
+      if (m >= n) kept.push(k + ' ' + n); else if (strict || !m) lost.push(t); else fewer.push(t);
+    }
+    return head + '.\n' + (lost.length ? 'Lost: ' + lost.join(', ') : 'Nothing lost') +
+      (fewer.length ? '\nFewer (the editor may have joined elements, look at it): ' + fewer.join(', ') : '') + (kept.length ? '\nKept: ' + kept.join(', ') : '') +
+      '\nNothing was saved: reload the page to discard it.';
+  };
   // upload attaches the file the listener holds under a.id to a file input and fires its input and change events, as a person choosing it would.
   const upload = async a => {
     const inputs = [...document.querySelectorAll('input[type=file]')];
@@ -1133,7 +1188,7 @@
     const cut = hid.lastIndexOf('\n', lim - 140), head = hid.slice(0, cut > 0 ? cut : lim - 140);
     return head + '\n(… ' + (r.length - head.length) + ' more chars: ' + note + 'javascript_tool cuts at 1000, page(result) gives all)';
   };
-  plain = { state: wrap(state, 'state'), find: wrap(find, 'find'), read: wrap(read, 'read'), fill: wrap(fill, 'fill'), click: wrap(click, 'click'), press: wrap(press, 'press'), upload: wrap(upload, 'upload'), simulate: wrap(simulate, 'simulate'), open: wrap(open, 'open'), options: wrap(options, 'options'), batch: wrap(batch, 'batch'), audit: wrap(audit, 'audit'), health: wrap(health, 'health'), frame: wrap(frame, 'frame'), shape: wrap(shape, 'shape') };
+  plain = { state: wrap(state, 'state'), find: wrap(find, 'find'), read: wrap(read, 'read'), fill: wrap(fill, 'fill'), paste: wrap(paste, 'paste'), click: wrap(click, 'click'), press: wrap(press, 'press'), upload: wrap(upload, 'upload'), simulate: wrap(simulate, 'simulate'), open: wrap(open, 'open'), options: wrap(options, 'options'), batch: wrap(batch, 'batch'), audit: wrap(audit, 'audit'), health: wrap(health, 'health'), frame: wrap(frame, 'frame'), shape: wrap(shape, 'shape') };
   const stepLines = s => (s.match(/^\d+\. \w+: .*$/gm) || []).map(l => clip(l, 110)).join('\n');
   window.__ws = Object.fromEntries(Object.entries(plain).map(([k, f]) => [k, sink(f, k === 'batch' ? stepLines : null)]));
 })();

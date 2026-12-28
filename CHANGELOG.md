@@ -2,6 +2,17 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.73 — 2026-12-28
+
+**`page paste` pastes into a rich-text editor and says what the editor dropped, which `check` cannot see.**
+
+- **No 0.7.72.** The tag `v0.7.72` was published by mistake on the code of 0.7.71, without this change. Use 0.7.73.
+- **What made it necessary.** On a real Vue application, an e-mail template with a design (13 backgrounds, 50 paddings) lost all of it on being edited in a Tiptap editor. The page sent it already stripped, so what was sent, stored and read back were equal and `check` found nothing.
+- **`paste {field|ref?, html?, as?}` (`internal/page/page.js`).** Pastes `html`, or a sample e-mail layout, over the content of an editor and compares it with what the editor holds. `Lost:` lists tables, images, links and `{{variables}}` that are missing, and backgrounds, spacing, borders and text colors that went to zero; a look that only went down is under `Fewer`, because an editor may join elements. `as:"code"` pastes the source as plain text, as a person who copied the code does, and says when the code is left in sight.
+- **What a client may notice.** A new snippet action, also a step of `batch`; `page(help)` names it in `screen`. `tools/list` is unchanged. It replaces the content of the editor on the screen and saves nothing itself; an application that saves by itself while one types would save it.
+- **Limits.** An editor inside an iframe (TinyMCE, CKEditor 4) is not found. It reads what the editor shows, not the HTML the page sends later. The paste is a script event: when the editor leaves it to the browser, the content goes in by command and the answer says so.
+- **Checked:** a new test in a real Chrome with 12 cases, among them editors that rewrite the markup and lose nothing, a sentence with `<`, and an article about HTML. On the same application, before its fix, it answered `Lost: backgrounds 2→0, spacing 2→0, borders 2→0, colors 1→0`, and for the code, `Shown as text`. Not checked: Quill, CKEditor 5, Lexical and Slate.
+
 ## 0.7.71 — 2026-12-28
 
 **`code fields` and `code consumers` see the columns a long array writes, `code contract` reads a column with a default, and copies under `.claude` are not code.**

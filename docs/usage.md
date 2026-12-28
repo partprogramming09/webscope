@@ -42,6 +42,8 @@ Run `page(help)` first: it is an index of four topics (`screen`, `network`, `aud
 
 7. To build the final report: `verify {claim, evidence}` for each thing it will say, with `evidence` as `capture METHOD address`, `check METHOD address` (the last `check` of that request) or `download`; then `verify {report:true}` and write the report from that table. The server gives the state (OBSERVADO, INFERIDO if an interceptor was seen, NO VERIFICADO without a reference it can find).
 
+`paste {field|ref?, html?, as?}` pastes over the content of a rich-text editor and says what it dropped: `check` cannot see it, because the page sends the content already without it. Use it on each editor of a migrated screen; it saves nothing, and reloading the page discards it.
+
 `upload` also runs as a step of `batch` (fill, upload, click in one call). When the helper cannot load, the answer says why: the page's Content-Security-Policy (with its directive; `page(load)` would fail the same way) or no answer from the listener (the port changes after a restart).
 
 Not covered: `v-combobox`, date pickers, menus of other libraries than Vuetify, select2 and chosen, pages whose Content-Security-Policy blocks the helper. If the screen shows the login, stop and ask the user for the session; never type credentials. Use one Chrome agent at a time.

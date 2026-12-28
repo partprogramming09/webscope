@@ -47,7 +47,7 @@ const (
 )
 
 // snippetActions are the actions answered with a JavaScript snippet for javascript_tool. Anything else is answered here.
-var snippetActions = []string{"state", "find", "read", "fill", "click", "press", "simulate", "open", "options", "audit", "health", "frame", "shape", "batch", "upload"}
+var snippetActions = []string{"state", "find", "read", "fill", "click", "press", "simulate", "open", "options", "audit", "health", "frame", "shape", "batch", "upload", "paste"}
 
 // stepActions are the snippet actions that a batch can run, one after the other, in the same snippet. An upload step is prepared in Go first (prepareBatchUploads).
 var stepActions = slices.DeleteFunc(slices.Clone(snippetActions), func(a string) bool { return a == "batch" })
@@ -73,7 +73,7 @@ const helpIndex = `page(action, args?) tests a screen in your browser by returni
 Needs a tab of the app (WEBSCOPE_APP_URL) with the session already started (e.g. tabs_create_mcp in Chrome); if it shows login, stop and ask the user (never type credentials).
 load: one line of JavaScript; run it after /mcp (the port changes); other actions auto-load the helper (WEBSCOPE_APP_URL must be set).
 Actions by topic (help {topic} gives the arguments of each):
-  screen: state, find, read, fill, click, press, options, open, batch, upload, result. help {topic: "screen"}
+  screen: state, find, read, fill, click, press, options, open, batch, upload, paste, result. help {topic: "screen"}
   network: payloads, simulate. help {topic: "network"}
   audit: audit, health, frame, shape, parity. help {topic: "audit"}
   proof: download, verify. help {topic: "proof"}
@@ -89,6 +89,7 @@ var helpTopics = map[string]string{
   read {selector?, max?}: max is characters. Text of the first match, or of the page.
   fill {fields:{label:value}} or {label:value}: by label, name, placeholder or id (a name that fits several fields fills the first, a dialog's before the page's, and the answer warns and lists the others: use an id, or the name with #2 for the second, #3…; a ref from find such as f3; or "css:" and a selector, such as "css:[data-variacion=3]", for fields with no label or id); true/false for checkboxes; select by option text; Vuetify, select2 (remote data too: it searches in the menu) and chosen menus too, named as their select; a rich-text editor (contenteditable) by its aria-label or id, or as "editor" when it has neither.
   click {text}, {selector} or {ref} (a text that belongs to no button is found as a plain element), times:2 for a double click (says whether the second click reached the button and which request was sent twice; to try it without saving, simulate {match, status:500, times:2, delay:800} first); press {key, selector?}: both then say what happened (requests with status, new alerts, errors and console errors, URL change, or "No effect seen"; click also says when another element covers the control, which a script's click ignores and a person's does not; with WEBSCOPE_LOG set, a status 0 or 5xx adds the last error lines of the backend log).
+  paste {field|ref?, html?, as?}: pastes html (a sample e-mail layout by default) over the whole content of a rich-text editor and says what the editor dropped (tables, images, links, {{variables}}, backgrounds, spacing, borders, colors): what check cannot see, because the page sends it already without them. as:"code" pastes the source as plain text, as a person who copied the code does. It does not save.
 upload {path, field|ref|css?}: attaches a file to an <input type=file> and fires its input and change events (a file under the temp folder or WEBSCOPE_UPLOADS, 5 MB at most, never a hidden or .env file); field names the input by its label, name or id, ref by f<N> from find, css by a selector; with only one file input on the page none is needed. It does not press the save button.
 result {offset?}: javascript_tool shows only 1000 characters of what a snippet returns and blocks a text that has an = together with a ; or an & (a=1&b=2, a=1;b=2, id=a1 y; z). When an answer is longer, or has them, the snippet returns a short one that ends «page(result) gives all» (query values hidden, ; and & changed) and the helper keeps the whole answer: result gives it, in parts (answered here, no snippet).`,
 	"network": `  simulate {match, status, times?, method?, body?, delay?}: the next requests whose URL contains match answer HTTP status 400-599 without reaching the app, with body (a text or an object, 2000 characters at most) or a short default message, after delay milliseconds (10000 at most; none by default); {clear:true} cancels.
@@ -778,7 +779,7 @@ func (p *Tool) Captures() []Capture {
 
 // eventActions and eventNotes are the only words an /event line may carry: the helper names an action and what kind of answer it gave, never a value of the page.
 var (
-	eventActions = []string{"state", "find", "read", "fill", "click", "press", "upload", "simulate", "open", "options", "audit", "frame", "shape", "batch"}
+	eventActions = []string{"state", "find", "read", "fill", "click", "press", "upload", "paste", "simulate", "open", "options", "audit", "frame", "shape", "batch"}
 	eventNotes   = []string{"ok", "failed", "no_effect", "nothing_to_click", "not_found", "click_on_disabled", "repeated_confirmation", "form_disabled", "interceptor", "fetch_wrapper", "still_pending", "new_alerts", "new_errors", "cut"}
 )
 
