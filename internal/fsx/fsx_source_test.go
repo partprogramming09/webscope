@@ -61,3 +61,20 @@ func TestSourceFilesKeepsPascalCaseModulesNamedLikeBuildDirs(t *testing.T) {
 		t.Fatalf("got %v %v", files, err)
 	}
 }
+
+// Agents keep previews and whole worktrees of the project under .claude: copies of its code, not code of its own.
+func TestSourceFilesLeavesOutTheCopiesUnderClaude(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, ".claude/worktrees/a/app/C.php", "x")
+	write(t, root, "app/Claude/C.php", "x")
+	files, real, err := PHPFiles(root)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("got %v %v", files, err)
+	}
+	if rel, _ := filepath.Rel(real, files[0]); filepath.ToSlash(rel) != "app/Claude/C.php" {
+		t.Fatalf("got %s", rel)
+	}
+	if files, _, err = PHPFiles(filepath.Join(root, ".claude/worktrees/a")); err != nil || len(files) != 1 {
+		t.Fatalf("a root inside .claude must be read: %v %v", files, err)
+	}
+}

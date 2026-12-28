@@ -15,8 +15,8 @@ const (
 	MaxBytes = 2 << 20 // a bigger file is skipped
 )
 
-// SkipDirs are never walked: dependencies, files the app writes, and the repository. Compared in lower case.
-var SkipDirs = map[string]bool{"vendor": true, "node_modules": true, "storage": true, ".git": true}
+// SkipDirs are never walked: dependencies, files the app writes, the repository, and the copies of the project that agents keep. Compared in lower case.
+var SkipDirs = map[string]bool{"vendor": true, "node_modules": true, "storage": true, ".git": true, ".claude": true}
 
 // BuildDirs are environments and build output of other stacks. Compared exactly as written, so a PascalCase module such as Target or Build stays.
 var BuildDirs = map[string]bool{".venv": true, "venv": true, "__pycache__": true, "obj": true, "target": true, "dist": true, ".next": true, ".nuxt": true, "build": true}

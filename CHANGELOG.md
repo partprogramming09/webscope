@@ -2,6 +2,18 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.71 — 2026-12-28
+
+**`code fields` and `code consumers` see the columns a long array writes, `code contract` reads a column with a default, and copies under `.claude` are not code.**
+
+- **Writes shown as reads (`internal/code/writes.go`).** The key of an array counted as a write only within 3 lines of the call. On a real Laravel table, 12 columns that `create([...])` and `update([...])` save were reported with 0 writers. The array is now followed to the call that holds it, also through `array_filter`, `array_map`, `map`, `collect` or a variable of the same method.
+- **What it does not follow.** An array that is the value of another key (a JSON column), one given to any other call, and one given to a service or repository (`(new ItemService)->create([...])`): its keys are request fields, not columns.
+- **Columns with a default (`internal/code/contract_limits.go`).** `'notes' => $this->NOTAS ?? ''` in a Resource was not read, so `contract` named the field after `not columns` and did not compare its length. A fixed default is read; `?? $this->OTHER` is not.
+- **Copies of the project (`internal/fsx/fsx.go`).** Previews and worktrees under `.claude` were counted as files of the backend. They are left out; a root that is itself inside `.claude` is read as before.
+- **What a client may notice.** Fewer readers and more writers in `fields` and `consumers`; `contract` may compare more columns; the header of `consumers` says `next to or inside a write call`. `tools/list` is unchanged.
+- **Limits.** Still an estimate by text. The 3-line rule is as before, so a short array given to a service can still read as a write. A service held in a variable whose name does not say so (`$details->create([...])`) counts as a write. PHP only.
+- **Checked:** new tests, failing before, with the cases that must stay reads. On the same application, 55,056 array keys: 2232 writes before, 4100 after; for a random sample of 24 of the new ones, the call that opens the array was looked up, and no false write was found. Not checked: `contract limits` against a live MySQL.
+
 ## 0.7.70 — 2026-12-27
 
 **`code contract` reads the body an endpoint really returns, `page audit` leaves out what is hidden, and `page payloads` hides credentials.**

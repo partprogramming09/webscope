@@ -128,9 +128,9 @@ func sameColumn(name string, cols map[string]string) string {
 	return ""
 }
 
-var resourcePair = regexp.MustCompile(`['"](\w+)['"]\s*=>\s*\$this->(\w+)\s*[,\]\n]`)
+var resourcePair = regexp.MustCompile(`['"](\w+)['"]\s*=>\s*\$this->(\w+)\s*(?:\?\?\s*(?:'[^'\n]*'|"[^"\n]*"|-?[\d.]+|\w+|\[\s*\])\s*)?[,\]\n]`)
 
-// resourceAliases are the 'field' => $this->COLUMN pairs of a Laravel API Resource: how the module names a column in its JSON.
+// resourceAliases are the 'field' => $this->COLUMN pairs of a Laravel API Resource: how the module names a column in its JSON. A fixed default ($this->COLUMN ?? ”) is still that column.
 // A field mapped to two different columns is left out rather than guessed.
 func resourceAliases(text string) map[string]string {
 	out, bad := map[string]string{}, map[string]bool{}
