@@ -61,8 +61,44 @@ func TestMigrationPlaybookOnlyNamesActionsThatExist(t *testing.T) {
 
 func TestHelpRefusesAnUnknownTopicAndListsTheKnownOnes(t *testing.T) {
 	_, err := code(t, codeSetup(t), "help", map[string]any{"topic": "nope"})
-	if err == nil || !strings.Contains(err.Error(), "migration") {
-		t.Errorf("an unknown topic must list the known ones, got %v", err)
+	if err == nil {
+		t.Fatal("want error for unknown topic")
+	}
+	for _, topic := range []string{"migration", "debug", "audit", "db", "security"} {
+		if !strings.Contains(err.Error(), topic) {
+			t.Errorf("an unknown topic must list %q, got %v", topic, err)
+		}
+	}
+}
+
+func TestEveryCodeHelpTopicExistsIsShortAndOnlyNamesRealActions(t *testing.T) {
+	c := codeSetup(t)
+	index, err := code(t, c, "help", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageActions := []string{"load", "state", "find", "read", "fill", "click", "press", "options", "open", "batch", "upload", "result", "payloads", "simulate", "audit", "frame", "shape", "parity", "download", "verify", "help"}
+	re := regexp.MustCompile("`?\\b(code|page) ([a-z_]+)")
+	for _, topic := range []string{"migration", "debug", "audit", "db", "security"} {
+		if !strings.Contains(index, topic) {
+			t.Errorf("code(help) index does not list topic %q:\n%s", topic, index)
+		}
+		out, err := code(t, c, "help", map[string]any{"topic": topic})
+		if err != nil {
+			t.Fatalf("topic %q failed: %v", topic, err)
+		}
+		if len(out) == 0 || len(out) > 4000 {
+			t.Errorf("topic %q is %d bytes; keep it non-empty and under 4000", topic, len(out))
+		}
+		for _, m := range re.FindAllStringSubmatch(out, -1) {
+			known := codeActions
+			if m[1] == "page" {
+				known = pageActions
+			}
+			if !slices.Contains(known, m[2]) {
+				t.Errorf("topic %q names %s %s, which is not a known action", topic, m[1], m[2])
+			}
+		}
 	}
 }
 

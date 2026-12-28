@@ -59,3 +59,23 @@ func TestTheTopicsTogetherKeepEveryLineOfTheOldHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpIndexMentionsOtherBrowsersAndAwaitFalse(t *testing.T) {
+	out, err := askPage(t, testPage(t, appOrigin), "help", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "await:false") {
+		t.Errorf("help index must mention await:false for non-extension browser runners:\n%s", out)
+	}
+}
+
+func TestEmptyPayloadsGivesActionableNextHint(t *testing.T) {
+	out, err := askPage(t, testPage(t, appOrigin), "payloads", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "0 requests captured") || !strings.Contains(out, "Next:") || !strings.Contains(out, "page(load)") {
+		t.Errorf("empty payloads must give a Next: hint to run page(load) or check setup:\n%s", out)
+	}
+}

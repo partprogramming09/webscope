@@ -69,9 +69,9 @@ func checkBatch(args map[string]any) error {
 }
 
 // The help is an index, and each topic holds the lines of its actions: a session that calls help many times pays for the index, not for every action.
-const helpIndex = `page(action, args?) tests a screen in the user's Chrome through Claude in Chrome.
-Needs a tab of the app (WEBSCOPE_APP_URL) with the session already started: open one with tabs_create_mcp and navigate to a screen; if it shows the login, stop and ask the user for the session (never type credentials).
-load: one line of JavaScript; run it with javascript_tool after /mcp (the port changes); the other actions load the helper themselves (WEBSCOPE_APP_URL must be set).
+const helpIndex = `page(action, args?) tests a screen in your browser by returning short JavaScript snippets (run via Claude in Chrome's javascript_tool, or another browser JS runner with await:false).
+Needs a tab of the app (WEBSCOPE_APP_URL) with the session already started (e.g. tabs_create_mcp in Chrome); if it shows login, stop and ask the user (never type credentials).
+load: one line of JavaScript; run it after /mcp (the port changes); other actions auto-load the helper (WEBSCOPE_APP_URL must be set).
 Actions by topic (help {topic} gives the arguments of each):
   screen: state, find, read, fill, click, press, options, open, batch, upload, result. help {topic: "screen"}
   network: payloads, simulate. help {topic: "network"}
@@ -617,6 +617,8 @@ func (p *Tool) payloads(args map[string]any) string {
 	}
 	if p.refused { // the origin itself is not repeated: it comes from the browser, and page(state) says "This tab is X" when it differs
 		fmt.Fprintf(&b, "(requests from another origin were refused: the tab's address must be one of those in WEBSCOPE_APP_URL, %s; restart the server after changing it. Only the tab's origin counts: the address of the API the app calls need not be listed. page(state) says which address the tab has)\n", strings.Join(p.origins(), ", "))
+	} else if len(p.caps) == 0 {
+		b.WriteString("Next: run page(load) in the app tab, interact with the screen, or check WEBSCOPE_APP_URL with code(doctor).\n")
 	}
 	failed := false
 	for _, c := range list {

@@ -27,8 +27,45 @@ legacy {path, module?, rejects?}: endpoints, callers and tables of a legacy PHP 
 rows {table, a, b, key?, children?, tenant?}: how two rows differ, no values. With no tenant, a table missing from the central database and exactly one tenant there: that tenant is used and the answer says so. a and b are {column: value} or an id (column key, id by default). children {table: column} counts the rows that point at each and, when the counts are equal, names the columns whose values differ.
 snap {name, sql, key?, tenant?} then snap_diff {name}: what an action changed; key is a column, or several separated by commas.
 leftovers {table, column or columns[≤10], prefix?, deleted? {column: value}, ids?, tenant?}: how many rows of a table have a column that starts with the test prefix (ZZ_ by default): what a test left behind; a count, no values. ids is the key column: it lists the live rows' keys (50 at most) and a DELETE for the user to run by hand in a demo tenant; webscope never runs it.
-help {topic?}: this list. Topics: migration.
+help {topic?}: this list. Topics: migration, debug, audit, db, security.
 Migrating a module, parity with a legacy system, user stories or test cases: code(help, {topic: "migration"}) gives the steps and the tool for each.`
+
+const debugPlaybook = `Debugging a 500 error or a field that does not save (read-only; writes only via the screen on ZZ_ rows with approval).
+
+1. Environment. If a tool fails on connection or folders, run ` + "`code doctor`" + ` first.
+2. Trace the endpoint. ` + "`code map_back`" + ` with the screen module or API path gives the route, controller, service and tables.
+3. Static contract. ` + "`code contract`" + ` on the failing ` + "`METHOD /path`" + ` checks fields sent vs validation rules and column length limits (a common cause of silent drops or 500s).
+4. Live screen. Run ` + "`page load`" + ` then ` + "`page state`" + `, reproduce with ` + "`page fill`" + ` and ` + "`page click`" + `.
+5. Network & backend log. ` + "`page payloads`" + ` shows status, timing, repeated calls and (with WEBSCOPE_LOG) the backend error lines written since the click; ` + "`page payloads {index}`" + ` shows the full body.
+6. Sent vs saved vs read. Run ` + "`check`" + ` without a map first to get a proposed map, then pass it back to see exact differences.
+7. Side effects. Wrap the action with ` + "`code snap`" + ` before and ` + "`code snap_diff`" + ` after to see every inserted, updated or deleted row.
+8. Report with ` + "`page verify`" + `, separating verified facts from unverified ones.`
+
+const auditPlaybook = `Auditing a screen before a PR or release (read-only unless testing a ZZ_ write with approval).
+
+1. Scope. ` + "`code flows`" + ` and ` + "`code cases`" + ` list the module's screens, endpoints, tables and test cases.
+2. Open & inspect. ` + "`page open`" + ` navigates via the app router and waits for data; ` + "`page state`" + ` checks console errors, alerts, fields and buttons.
+3. Visual & DOM checks. ` + "`page audit`" + ` flags unrendered text, covered or clipped controls, overflow and unlabeled inputs.
+4. Responsive widths. ` + "`page frame`" + ` runs ` + "`page audit`" + ` at narrow widths (e.g. 375, 768) when the app allows framing.
+5. Network health. ` + "`page payloads`" + ` flags 4xx/5xx, slow requests (>=2 s) and repeated/N+1 calls.
+6. Error handling & double submit. ` + "`page simulate`" + ` tests 500/422 states without touching the server; ` + "`page click`" + ` with ` + "`times:2`" + ` tests double-click protection.
+7. Evidence. Record claims with ` + "`page verify`" + ` and print the table with ` + "`page verify {report:true}`" + `.`
+
+const dbPlaybook = `Understanding an unknown table safely (read-only; never print customer row values).
+
+1. Setup. ` + "`code doctor`" + ` confirms the database connection and tenant detection.
+2. Table sheet. ` + "`code fields`" + ` gives columns, types, null counts and which backend files touch each column.
+3. Counts only. Use ` + "`query`" + ` for ` + "`SELECT COUNT(*)`" + `, ` + "`GROUP BY`" + ` status counts, or schema queries—never dump customer rows.
+4. Code readers/writers. ` + "`code consumers`" + ` shows ` + "`file:line`" + ` for who reads and writes a column (estimate).
+5. Diffing actions. ` + "`code snap`" + ` before an action and ` + "`code snap_diff`" + ` after show exact row changes; ` + "`code rows`" + ` compares two rows and their child counts without values.
+6. Cleanup check. ` + "`code leftovers`" + ` counts remaining ` + "`ZZ_`" + ` test rows.`
+
+const securityPlaybook = `Reviewing authentication and permissions (reads source files only; «not seen» is not proof of «open»).
+
+1. Module overview. ` + "`code access`" + ` (no module) prints one line of counts per Laravel module; pass a module or ` + "`METHOD /path`" + ` for endpoint details.
+2. Hidden buttons vs backend guards. Check the endpoints flagged where the front uses ` + "`can()`" + ` (also visible via ` + "`code map`" + ` with ` + "`walkthrough:true`" + `) but no backend permission was seen.
+3. Verify the chain. ` + "`code map_back`" + ` locates the controller and service to inspect custom authorization logic or closures marked «not read whole».
+4. Live check. Test with a real account that lacks the permission or inspect responses with ` + "`page payloads`" + `, and log verified outcomes via ` + "`page verify`" + `.`
 
 // help answers the list of actions, or the playbook of a topic.
 func help(args map[string]any) (string, error) {
@@ -37,7 +74,15 @@ func help(args map[string]any) (string, error) {
 		return helpText, nil
 	case "migration":
 		return migrationPlaybook, nil
+	case "debug":
+		return debugPlaybook, nil
+	case "audit":
+		return auditPlaybook, nil
+	case "db":
+		return dbPlaybook, nil
+	case "security":
+		return securityPlaybook, nil
 	default:
-		return "", fmt.Errorf("no topic %q: the topics are migration. Next: code(help) lists the actions", echo(topic))
+		return "", fmt.Errorf("no topic %q: the topics are migration, debug, audit, db, security. Next: code(help) lists the actions", echo(topic))
 	}
 }

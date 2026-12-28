@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.66 — 2026-12-27
+
+**`code(help)` adds goal-based playbooks (`debug`, `audit`, `db`, `security`), `page(help)` covers non-extension browser runners, and empty `page payloads` gives a `Next:` hint.**
+
+- **Goal playbooks (`internal/code/help.go`).** `code(help)` only had the `migration` topic, so agents had to guess the tool order for other tasks. It now accepts `debug` (500s and fields that do not save), `audit` (screen checks before a PR), `db` (inspecting an unknown table without customer row values) and `security` (auth and permissions). `tools/list` is unchanged (2132 bytes).
+- **Browser-agnostic `page(help)` (`internal/page/page.go`).** The index now states that snippets run in Claude in Chrome's `javascript_tool` or any browser JS runner using `await:false`, keeping the index under 10 lines and 1500 bytes.
+- **Empty `page payloads` (`internal/page/page.go`).** When 0 requests were captured and none were refused for a mismatched origin, `payloads` now appends `Next: run page(load) in the app tab, interact with the screen, or check WEBSCOPE_APP_URL with code(doctor).`
+- **What a client may notice.** `code(help)` lists the new topics; `page(help)` wording is updated; `page(payloads)` adds a `Next:` line when 0 requests are captured.
+- **Checked:** new unit tests in `internal/code/help_test.go` and `internal/page/help_test.go` (failing before the change, passing after), `go vet ./...` and the full test suite with `-race`, including `tools/list` size and plugin version conformance. Not checked: live agent sessions using the new playbooks.
+
 ## 0.7.65 — 2026-12-23
 
 **`page state` and `page open` tell a wrong address from an API that does not answer.**
