@@ -2,6 +2,15 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.68 — 2026-12-27
+
+**`code fields` reports primary keys, unique/regular indexes and foreign keys (outgoing and child tables), and `code contract limits` now supports PostgreSQL and SQL Server.**
+
+- **Structural metadata in `code fields` (`internal/code/fields_meta.go`, `internal/code/code.go`).** Appends up to three read-only lines (`keys:`, `fks:`, `referenced by:`) after the column table when present and within the 8000-byte answer cap, across SQLite, MySQL, PostgreSQL and SQL Server. Never reads or exposes row values; catalog queries that fail under restricted permissions are skipped cleanly.
+- **PostgreSQL and SQL Server column lengths (`internal/db/dialect.go`, `internal/code/contract_limits.go`).** `Dialect.Fields` now returns `data_type(character_maximum_length)` when `character_maximum_length > 0` (leaving `text` and `nvarchar(max)` unsized), and `code contract` compares `max:`/`size:` validation rules against those column lengths on PostgreSQL and SQL Server as well as MySQL.
+- **What a client may notice.** `code fields` may append `keys:`, `fks:` and `referenced by:` lines; `code contract` on PostgreSQL and SQL Server now compares column length limits instead of saying «only on MySQL». `tools/list` is unchanged (2132 bytes).
+- **Checked:** new tests in `internal/code/fields_meta_test.go` (PK, UNIQUE, INDEX, outgoing FK, incoming child FK, zero secret row values leaked, PG/MSSQL `Fields` SQL and `limitGaps`), `internal/db`, `internal/code` and root conformance tests with `-race`. Not checked: live PostgreSQL or SQL Server instances on this machine (covered in CI).
+
 ## 0.7.67 — 2026-12-27
 
 **`page audit` detects broken images, empty SVGs, stuck loaders, unreadable contrast and overlapping text, and `page health` summarizes console, network, backend log and audit in one call.**

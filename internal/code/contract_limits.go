@@ -214,18 +214,23 @@ func (c *Tool) limitLines(ctx context.Context, args map[string]any, rs ruleSet) 
 	if len(list) == 0 {
 		return []string{fmt.Sprintf("limits %s: the table has no columns or does not exist; pass table", table)}, nil
 	}
-	switch driver {
-	case "mysql":
-	case "sqlite":
+	switch {
+	case supportsLimits(driver):
+	case driver == "sqlite":
 		return []string{fmt.Sprintf("limits %s: sqlite does not enforce column lengths", table)}, nil
 	default:
-		return []string{fmt.Sprintf("limits %s: column lengths are compared only on MySQL (this is %s)", table, driver)}, nil
+		return []string{fmt.Sprintf("limits %s: column lengths are compared only on MySQL, PostgreSQL and SQL Server (this is %s)", table, driver)}, nil
 	}
 	cols := map[string]string{}
 	for _, k := range list {
 		cols[k.name] = k.kind
 	}
 	return limitSummary(table, driver, rs.rules, cols, alias), nil
+}
+
+// supportsLimits reports whether driver enforces declared character column lengths we compare against validation rules.
+func supportsLimits(driver string) bool {
+	return driver == "mysql" || driver == "postgres" || driver == "sqlserver"
 }
 
 // limitAliases is the Resource pairs with the caller's map {field: column} on top: the map is for a field whose JSON name the

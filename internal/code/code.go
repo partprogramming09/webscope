@@ -411,6 +411,13 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 		}
 		cut := strings.LastIndex(out[:input.MaxAnswer-tenantLine-len(note(len(cols)))], "\n")
 		out = out[:cut] + note(strings.Count(out[:cut], "\n")-1)
+		return out, nil
+	}
+	if meta := tableStructure(ctx, tx, driver, table); len(meta) > 0 {
+		extra := "\n" + strings.Join(meta, "\n")
+		if len(out)+len(extra) <= input.MaxAnswer-tenantLine {
+			out += extra
+		}
 	}
 	return out, nil
 }

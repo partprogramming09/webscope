@@ -54,9 +54,9 @@ func (d Dialect) Fields(table string) string {
 	case "mysql":
 		return "SHOW COLUMNS FROM `" + table + "`"
 	case "postgres":
-		return "SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '" + table + "' ORDER BY ordinal_position"
+		return "SELECT column_name, CASE WHEN character_maximum_length IS NOT NULL THEN data_type || '(' || character_maximum_length || ')' ELSE data_type END, is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '" + table + "' ORDER BY ordinal_position"
 	case "sqlserver":
-		return "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = '" + table + "' ORDER BY ORDINAL_POSITION"
+		return "SELECT COLUMN_NAME, CASE WHEN CHARACTER_MAXIMUM_LENGTH > 0 THEN DATA_TYPE + '(' + CAST(CHARACTER_MAXIMUM_LENGTH AS VARCHAR(12)) + ')' ELSE DATA_TYPE END, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = '" + table + "' ORDER BY ORDINAL_POSITION"
 	}
 	return "PRAGMA table_info(`" + table + "`)"
 }
