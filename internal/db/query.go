@@ -215,6 +215,9 @@ func (s *Source) TenantHint(ctx context.Context, msg, tenant string) string {
 	if tenant != "" || !(strings.Contains(msg, "Error 1146") || strings.Contains(msg, "no such table") || strings.Contains(msg, "SQLSTATE 42P01") || strings.Contains(msg, "Invalid object name")) {
 		return ""
 	}
+	if s.Tenancy(ctx) == TenancyNone { // one database for all: there is no tenant to pass
+		return ""
+	}
 	hint := "; the call named no tenant, so it read the central database: pass tenant to read the one of the app"
 	if names := s.TenantNames(ctx); len(names) > 0 {
 		hint += " (host names: " + strings.Join(names, ", ") + ")"
@@ -359,7 +362,7 @@ func tableHint(ctx context.Context, db *sql.DB, driver, msg string) string {
 	}
 	out := closest(want, every)
 	if len(same) > 0 {
-		out += ". Tables with prefix «" + prefix + "_»: " + strings.Join(same, ", ")
+		out = strings.TrimSuffix(out, ".") + map[bool]string{true: " ", false: ". "}[strings.HasSuffix(out, "?")] + "Tables with prefix «" + prefix + "_»: " + strings.Join(same, ", ")
 	}
 	return out
 }
@@ -546,7 +549,7 @@ func runQuery(ctx context.Context, db *sql.DB, driver, stmt string, limit int) (
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
-	n, more, cut := 0, false, false
+	n, more, cut, width := 0, false, false, cellLimit(stmt)
 	for rows.Next() {
 		if n == limit {
 			more = true
@@ -557,7 +560,7 @@ func runQuery(ctx context.Context, db *sql.DB, driver, stmt string, limit int) (
 		}
 		cells := make([]string, len(cols))
 		for i, v := range vals {
-			cells[i] = cell(norm(i, v))
+			cells[i] = cellUpTo(norm(i, v), width)
 		}
 		row := strings.Join(cells, "\t") + "\n"
 		if b.Len()+len(row) > input.MaxAnswer {
@@ -589,8 +592,24 @@ func runQuery(ctx context.Context, db *sql.DB, driver, stmt string, limit int) (
 	return b.String(), nil
 }
 
-// cell is one value as text: \N for NULL, no tabs or line breaks, at most maxCell runes.
-func cell(v any) string {
+// maxDefinition is the cell of a SHOW CREATE, in runes: the answer is that one text, and the byte cap of an answer still rules.
+const maxDefinition = 6000
+
+var showCreate = regexp.MustCompile(`(?i)^\s*show\s+create\s`)
+
+// cellLimit is how many runes of each cell the answer of stmt shows.
+func cellLimit(stmt string) int {
+	if showCreate.MatchString(stmt) {
+		return maxDefinition
+	}
+	return maxCell
+}
+
+// cell is one value as text, at most maxCell runes.
+func cell(v any) string { return cellUpTo(v, maxCell) }
+
+// cellUpTo is one value as text: \N for NULL, no tabs or line breaks, at most limit runes.
+func cellUpTo(v any, limit int) string {
 	var s string
 	switch x := v.(type) {
 	case nil:
@@ -605,16 +624,16 @@ func cell(v any) string {
 	default:
 		s = fmt.Sprint(x)
 	}
-	if len(s) > 4*maxCell { // cut before the conversion: a 60 MB value must not cost 240 MB of runes
-		n := 4 * maxCell
+	if len(s) > 4*limit { // cut before the conversion: a 60 MB value must not cost 240 MB of runes
+		n := 4 * limit
 		for n > 0 && !utf8.RuneStart(s[n]) {
 			n--
 		}
 		s = s[:n]
 	}
 	s = strings.NewReplacer("\t", " ", "\n", " ", "\r", " ").Replace(s)
-	if r := []rune(s); len(r) > maxCell {
-		s = string(r[:maxCell]) + "…"
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit]) + "…"
 	}
 	return s
 }

@@ -241,15 +241,21 @@ func (c *Tool) rows(ctx context.Context, args map[string]any) (string, error) {
 			} else if ka.n > 0 && ka.n <= maxChildRows {
 				var differ []string
 				for i, name := range names {
-					if i > 0 && name != col && !slices.Equal(ka.cols[i], kb.cols[i]) { // the first column is the id of each child row: it always differs
+					if i > 0 && !strings.EqualFold(name, col) && !slices.Equal(ka.cols[i], kb.cols[i]) { // the first column is the id of each child row: it always differs
 						differ = append(differ, name)
 					}
 				}
 				if len(differ) > 0 {
 					l += "; values differ in: " + strings.Join(differ, ", ")
 				} else {
-					l += "; the same values in every column"
+					if alone := unmatched(ka.whole, kb.whole); alone > 0 {
+						l += fmt.Sprintf("; every column has the same values, but paired in other rows: %d of %d rows of a have no equal in b", alone, ka.n)
+					} else {
+						l += "; the same values in every column"
+					}
 				}
+			} else if ka.n > maxChildRows {
+				l += fmt.Sprintf("; values not compared (more than %d rows)", maxChildRows)
 			}
 			out = append(out, l)
 		}
@@ -262,8 +268,25 @@ const maxChildRows = 200
 
 // childSet is the number of rows of a child table that point at one row and, if there are few, the values of each column, sorted (never shown).
 type childSet struct {
-	n    int
-	cols [][]string
+	n     int
+	cols  [][]string
+	whole []string // each row as one text, without its id (the first column) and the column that points at the parent
+}
+
+// unmatched is how many of a have no equal left in b, each one of b used once.
+func unmatched(a, b []string) (n int) {
+	left := map[string]int{}
+	for _, s := range b {
+		left[s]++
+	}
+	for _, s := range a {
+		if left[s] == 0 {
+			n++
+			continue
+		}
+		left[s]--
+	}
+	return n
 }
 
 // childValues reads the rows of table whose col is val: how many, and the sorted values of each column when there are at most maxChildRows. A column that
@@ -285,13 +308,18 @@ func (c *Tool) childValues(ctx context.Context, tenant, table, col string, val a
 				return err
 			}
 			set.n++
+			var whole strings.Builder
 			for i, cell := range cells {
 				v := "\x00NULL"
 				if cell.Valid {
 					v = cell.String
 				}
 				set.cols[i] = append(set.cols[i], v)
+				if i > 0 && !strings.EqualFold(names[i], col) {
+					fmt.Fprintf(&whole, "%d:%s", len(v), v)
+				}
 			}
+			set.whole = append(set.whole, whole.String())
 		}
 		return rows.Err()
 	})
@@ -302,7 +330,11 @@ func (c *Tool) childValues(ctx context.Context, tenant, table, col string, val a
 		return set, nil, err
 	}
 	if set.n > maxChildRows {
-		set.n = maxChildRows + 1
+		n, err := c.countRows(ctx, tenant, table, col, val)
+		if err != nil {
+			return set, nil, err
+		}
+		set.n = max(n, set.n) // rows deleted between the two reads must not make a cut list look whole
 	}
 	for i := range set.cols {
 		slices.Sort(set.cols[i])

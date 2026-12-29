@@ -326,11 +326,12 @@ func (c *Tool) fields(ctx context.Context, args map[string]any) (string, error) 
 	defer tx.Rollback()
 	dl := db.For(driver)
 	cols, err := tableColumns(ctx, tx, driver, table)
-	if err != nil {
-		return "", err
+	if err == nil && len(cols) == 0 { // these catalogs answer with no rows, not with an error
+		err = fmt.Errorf("no such table: %s", table)
 	}
-	if len(cols) == 0 {
-		return "", fmt.Errorf("the table %s has no columns or does not exist", table)
+	if err != nil {
+		tx.Rollback()
+		return "", c.Src.Annotate(ctx, conn, driver, "", input.Str(args, "tenant"), err)
 	}
 	sel := []string{"COUNT(*)"}
 	for _, k := range cols {

@@ -347,7 +347,12 @@ func TestCheckWithoutAMapListsTheSentFieldsAndTheColumnsInsteadOfFailing(t *test
 func TestCheckOfATableThatIsNotInTheCentralDatabaseSaysToPassATenant(t *testing.T) {
 	c, p := checkSetup(t)
 	sent(p, "POST", "/api/quotes", `{"notes":"x"}`, "")
-	_, err := run(t, c, checkArgs{Sent: "POST /api/quotes", Table: "only_in_tenant", Where: textMap{"id": "1"}, Map: map[string]string{"notes": "notes"}})
+	missing := checkArgs{Sent: "POST /api/quotes", Table: "only_in_tenant", Where: textMap{"id": "1"}, Map: map[string]string{"notes": "notes"}}
+	if _, err := run(t, c, missing); err == nil || strings.Contains(err.Error(), "tenant to") {
+		t.Errorf("a database with no tenants has none to pass: %v", err)
+	}
+	c.Src.TenantQuery = "SELECT db FROM hosts WHERE host = ?"
+	_, err := run(t, c, missing)
 	if err == nil || !strings.Contains(err.Error(), "pass tenant") {
 		t.Errorf("no tenant, a missing table: %v", err)
 	}

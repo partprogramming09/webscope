@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.75 — 2026-12-28
+
+**`code rows` compares whole child rows and counts them all, `query` shows a `SHOW CREATE` whole, and a missing table is explained the same way in `code`.**
+
+- **Child rows (`internal/code/rows.go`).** Columns were compared one by one, so `(A, 10), (B, 1)` against `(A, 1), (B, 10)` was `the same values in every column`. It now says how many rows have no equal on the other side. With more than 200 on both sides the counts were both 201 and looked equal: they are now the real counts, and the answer says the values were not compared.
+- **`SHOW CREATE` (`internal/db/query.go`).** Its one cell was cut at 200 characters, before the third column of a real table; it is now shown up to 6000.
+- **Missing table.** `code fields` answered `Next: code(help)`; it now names the nearest table and the ones with its prefix, as `query` does. A database with no tenants is no longer told to pass one.
+- **What a client may notice.** The texts above. `tools/list` is unchanged.
+- **Checked:** new tests, failing before; `SHOW CREATE` and `fields` on a real MySQL. Not checked: SQL Server.
+
 ## 0.7.74 — 2026-12-28
 
 **`code legacy` says which operations and outputs of the old screen are not seen in the new module.**
