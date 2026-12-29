@@ -16,7 +16,7 @@ var (
 	apiLine    = regexp.MustCompile(`^api (GET|POST|PUT|PATCH|DELETE) (\S+) ->`)
 )
 
-const casesLegend = "Verify: happy = page payloads, then check the saved ZZ_ row · permission = the action is not offered and its endpoint is refused · required empty = page state shows the error, page payloads no request · status = each one is shown and its actions follow; query count by status · http error = an error is shown and the count is unchanged · empty = page state shows 0 rows and the empty message."
+const casesLegend = "Verify: happy = page payloads, then check the saved ZZ_ row · permission = the action is not offered and its endpoint is refused · required empty = page state shows the error, page payloads no request · status = each one is shown and its actions follow; query count by status · http error = an error is shown and the count is unchanged; a GET that fails shows an error too, not only the empty message (load it again with a filter or page open: a browser reload drops the simulate; page payloads names the request that got the 500) · empty = page state shows 0 rows and the empty message, no error."
 
 // cases turns the flows of a module into a list of test cases to run with page and to verify with check, query or page. It runs nothing.
 func (c *Tool) cases(args map[string]any) (string, error) {
@@ -88,12 +88,17 @@ func casesFrom(module, screens, endpoints string) string {
 	for _, l := range strings.Split(endpoints, "\n") {
 		if m := apiLine.FindStringSubmatch(l); m != nil {
 			flow := m[1] + " " + m[2]
+			match, _, byID := strings.Cut(m[2], "{") // an id in the address is a {} here and a number in the request
 			if m[1] != "GET" {
-				match, _, _ := strings.Cut(m[2], "{") // an id in the address is a {} here and a number in the request
 				add(flow, "http error", `simulate {match: "`+match+`", status: 500}, repeat the action`)
-			} else if !strings.Contains(m[2], "{") {
-				add(flow, "empty", "filter that matches nothing")
+				continue
 			}
+			if !byID {
+				add(flow, "empty", "filter that matches nothing")
+			} else if !strings.Contains(l, "  <- ") { // apiResource declares it even when no screen opens one record
+				continue
+			}
+			add(flow, "http error", `simulate {match: "`+match+`", method: "GET", status: 500}, load it again`)
 		}
 	}
 	var b strings.Builder

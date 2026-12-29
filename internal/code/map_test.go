@@ -318,6 +318,26 @@ func TestCasesKeepsEachCaseOnceAndDropsLabelsThatAreTranslationKeys(t *testing.T
 	}
 }
 
+// A list that fails and says nothing looks like an empty list: each GET the screen loads has its own error case, apart from the empty one.
+func TestCasesAsksForAVisibleErrorWhenALoadFails(t *testing.T) {
+	endpoints := "api GET quotes -> C@i  f:1  <- a.ts:2\napi GET quotes -> C@i  f:1  <- b.ts:9\napi GET quotes/{} -> C@s  f:2  <- a.ts:3\napi GET parts/{} -> C@s  f:4\napi POST quotes -> C@n  f:3  <- a.ts:4"
+	out := casesFrom("crm/quotes", "", endpoints)
+	for want, n := range map[string]int{
+		"GET quotes\thttp error\tsimulate {match: \"quotes\", method: \"GET\", status: 500}, load it again": 1,
+		"GET quotes\tempty\t": 1,
+		"GET quotes/{}\thttp error\tsimulate {match: \"quotes/\", method: \"GET\", status: 500}": 1,
+		"POST quotes\thttp error\t":       1,
+		"GET parts/{}":                    0, // no call of the front was seen: no screen loads it
+		"GET quotes/{}\tempty":            0,
+		"(4 cases)":                       1,
+		"a GET that fails shows an error": 1,
+	} {
+		if got := strings.Count(out, want); got != n {
+			t.Errorf("%q: %d times, want %d:\n%s", want, got, n, out)
+		}
+	}
+}
+
 func TestFlowsKeepsRoomForTheEndpointsWhenTheScreensAreLong(t *testing.T) {
 	c := mapSetup(t)
 	big := "src/modules/crm/quotes/views/Big.vue"

@@ -2,6 +2,17 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.79 — 2026-12-29
+
+**`code cases` asks what the screen shows when a load fails, not only when a write does.**
+
+- **What made it necessary.** On a real migrated screen the list answered 500, the table said there was no data and no message appeared. `cases` had `http error` rows for PUT, DELETE and POST; its two GET had only `empty`, so the list of cases did not lead to it.
+- **Now (`internal/code/cases.go`).** Each GET without an id has `http error` next to `empty`. A GET of one record (`quotes/{}`) has it only when a call of the front to it was seen, since `apiResource` declares it even if no screen uses it. The `simulate` it gives names `method: "GET"`, so a write to the same address does not take it.
+- **`Verify`.** Says that a GET that fails shows an error and not only the empty message, that the empty case shows no error, and how to load again: a browser reload drops the `simulate`.
+- **What a client may notice.** More rows in `cases`, so other `C` numbers; a very large module may reach the cut sooner, and says so. `tools/list` is unchanged.
+- **Limits.** `match` is a part of the address: `quotes` also matches `quotes/lines`; `page payloads` names the request that got the 500.
+- **Checked:** a new test, failing before, with a repeated endpoint and a record no screen opens; and the real module.
+
 ## 0.7.78 — 2026-12-29
 
 **`code legacy` with `module` ends saying what it did not compare, and no longer says `all seen in new`.**

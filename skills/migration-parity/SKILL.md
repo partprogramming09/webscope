@@ -18,7 +18,7 @@ Follow `../common-rules.md`. Open each side with the same filters and the same d
 3. **Screens.** Load `screen-audit` and follow its "Fields that are missing or should not be there" and "Old against new" parts on both sides: `shape`, `parity`, `audit`. A name in another language is a pair, not two findings.
 4. **Requests.** Do the same action on both sides and run `page(parity, {req_a, req_b, map})`. Build `map` from `code fields` and the field lists of both screens. A field only one side sends is a finding: ask whether the other side fills it in on the server.
 5. **Data.** For a write done by the screen on a `ZZ_` row, `check` the saved row against what was sent. Use `code consumers {table, column}` to see who reads a column that only one side writes.
-6. **Cases.** `code cases {module}` gives a list: happy path per action, permission, required field empty, status, HTTP error and empty list. Run the ones the user asks for with `page`, and verify with `check` or `query` as each row says. Add a case for every difference found in steps 3 to 5: it is the regression test of that finding.
+6. **Cases.** `code cases {module}` gives a list: happy path per action, permission, required field empty, status, HTTP error (of a write and of a load) and empty list. Run the ones the user asks for with `page`, and verify with `check` or `query` as each row says. Add a case for every difference found in steps 3 to 5: it is the regression test of that finding.
 7. **Unit tests.** For the confirmed findings, load `parity-tests`: it turns each one into a plan of unit tests.
 8. **Report.** One table: finding, side, how you know (the command), how sure you are, and the case that covers it. End with what was not checked.
 
