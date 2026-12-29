@@ -2,6 +2,16 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.78 — 2026-12-29
+
+**`code legacy` with `module` ends saying what it did not compare, and no longer says `all seen in new`.**
+
+- **What made it necessary.** On a real migrated screen the section `operations` answered `all seen in new`, while people reading both sides listed more than 20 differences: filters, order, rounding, required fields. The line is about the kinds of write only, and could be read as «no differences».
+- **Operations (`internal/code/legacy_ops.go`).** `all seen in new: t (insert, update)` is now `kinds of write seen in new, not what they do: t (insert, update)`.
+- **Last line.** `not compared: filters, what the list opens with, order, rounding, required fields and lengths, error messages. Next: read …`, with the folder of each side. It is there with gaps and without them; not when no comparison was made (no `module`, or none matches).
+- **What a client may notice.** The two texts above. `tools/list` is unchanged.
+- **Checked:** new tests, failing before, two of them cases that must not have the line; and the real screen that showed it.
+
 ## 0.7.77 — 2026-12-28
 
 **`code fields` on PostgreSQL pairs the columns of a foreign key, and shows keys and relations to a user with `SELECT` only.**

@@ -299,7 +299,7 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 		tail = append(tail, "## rejections (throw, die, exit or a 4xx/5xx status, by line; the condition is the code above it)\n"+cutLines(firstNonEmpty(strings.Join(rl, "\n"), "none found"), 2500, "rejections"))
 	}
 	if module := input.Str(args, "module"); module != "" {
-		tail = append(tail, c.againstNew(module, legacyTables, written, operations, legacyOutputs(dir, files, all)))
+		tail = append(tail, c.againstNew(path, module, legacyTables, written, operations, legacyOutputs(dir, files, all)))
 	}
 	room := input.MaxAnswer - len(strings.Join(out, "\n")) - len(strings.Join(tail, "\n")) - 80
 	if room < 0 { // the comparison comes first while it fits whole; one that does not fit is cut anyway, so the endpoints keep a share
@@ -313,7 +313,7 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 const minLegacyRoom = 2000
 
 // againstNew compares the tables of the legacy with the tables the models of the new module name, and the columns the legacy writes on the shared ones.
-func (c *Tool) againstNew(module string, legacy map[string]bool, written map[string][]string, operations map[string]opSet, outputs []string) string {
+func (c *Tool) againstNew(path, module string, legacy map[string]bool, written map[string][]string, operations map[string]opSet, outputs []string) string {
 	head := fmt.Sprintf("## against «%s» (tables of all its PHP files, not only the called ones)", echo(module))
 	screens, endpoints, found, err := c.flowParts(map[string]any{"module": module})
 	if err != nil || !found {
@@ -363,7 +363,7 @@ func (c *Tool) againstNew(module string, legacy map[string]bool, written map[str
 	if len(both) > 0 {
 		out += "\n" + c.columnGaps(both, written, endpoints)
 	}
-	return out
+	return out + "\n" + notCompared(path, endpoints)
 }
 
 // namedInBackend counts, for each table, the PHP files of WEBSCOPE_BACKEND that name it, and lists the tables no file names.

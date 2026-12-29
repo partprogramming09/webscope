@@ -243,7 +243,7 @@ func (c *Tool) operationGaps(shared []string, legacyOps map[string]opSet, output
 		}
 	}
 	if len(same) > 0 {
-		fine = append([]string{"all seen in new: " + strings.Join(same, ", ")}, fine...)
+		fine = append([]string{"kinds of write seen in new, not what they do: " + strings.Join(same, ", ")}, fine...)
 	}
 	lines := append(gaps, fine...)
 	if len(lines) == 0 {
@@ -253,4 +253,13 @@ func (c *Tool) operationGaps(shared []string, legacyOps map[string]opSet, output
 		lines = append([]string{"«not seen» is a question, not a defect: a status change may replace a delete, or another module may do it"}, lines...)
 	}
 	return head + "\n" + cutLines(strings.Join(lines, "\n"), operationSectionMax, "operations")
+}
+
+// notCompared is the last line of a comparison: what a reader could take for equal because no section names it.
+func notCompared(path, endpoints string) string {
+	where := "the new module's files"
+	if own, _ := ownDirs(endpoints); len(own) > 0 {
+		where = strings.Join(own[:min(3, len(own))], ", ") + " and its views"
+	}
+	return "not compared: filters, what the list opens with, order, rounding, required fields and lengths, error messages. Next: read " + echo(path) + " (legacy) and " + where + " (new) for them"
 }

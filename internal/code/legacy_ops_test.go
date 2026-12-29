@@ -57,10 +57,10 @@ func TestLegacySaysWhichOperationsAndOutputsTheNewModuleLacks(t *testing.T) {
 			[]string{"app_seq: legacy insert, update, delete; not seen in new: insert, delete", "excel or csv: legacy js/grid.js:2; not seen in new"}, []string{"pdf or print"}},
 		{"all of them", "function c($d) { return Sequence::create($d); }\nfunction u($m, $d) { $m->fill($d)->save(); }\nfunction d($m) { $m->delete(); }", seqRoutes,
 			"<template><v-btn @click=\"exportExcel\">Excel</v-btn></template>\n",
-			[]string{"all seen in new: app_seq (insert, update, delete)", "excel or csv: legacy js/grid.js:2; seen in new"}, []string{"not seen in new"}},
+			[]string{"kinds of write seen in new, not what they do: app_seq (insert, update, delete)", "excel or csv: legacy js/grid.js:2; seen in new"}, []string{"not seen in new"}},
 		{"new Model and save, delete by an endpoint whose service is elsewhere", "function c() { $m = new Sequence(); $m->save(); }",
 			seqRoutes + "Route::delete('configs/sequences/{t}', [SequencesController::class, 'destroy']);\n", view,
-			[]string{"all seen in new: app_seq (insert, update, delete)"}, nil},
+			[]string{"kinds of write seen in new, not what they do: app_seq (insert, update, delete)"}, nil},
 		{"a cache check before the create", "function c($d) { if (Cache::has('k')) { return Sequence::create($d); } }", seqRoutes, view,
 			[]string{"not seen in new: delete"}, []string{"insert, delete"}},
 		{"another object saved in the same statement", "function c($o) { $x = (new Sequence)->getTable() . $o->save(); }", seqRoutes, view,
@@ -82,6 +82,35 @@ func TestLegacySaysWhichOperationsAndOutputsTheNewModuleLacks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A module with every operation of the legacy may still filter, sort or round another way: the answer ends saying that none of it was compared.
+func TestLegacyEndsWithWhatItDidNotCompare(t *testing.T) {
+	const last = "not compared: filters, what the list opens with, order, rounding, required fields and lengths, error messages. Next: read "
+	full := opsSetup(t, "function c($d) { return Sequence::create($d); }\nfunction u($m, $d) { $m->fill($d)->save(); }\nfunction d($m) { $m->delete(); }", seqRoutes, "")
+	partial := opsSetup(t, "function u($m, $d) { $m->update($d); }", seqRoutes, "")
+	for name, c := range map[string]*Tool{"every operation seen": full, "some missing": partial} {
+		out, err := code(t, c, "legacy", map[string]any{"path": "conf/seq", "module": "configs/sequences"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(out, "\n")
+		got := lines[len(lines)-1]
+		if !strings.HasPrefix(got, last) || !strings.Contains(got, "conf/seq") || !strings.Contains(got, "app/Modules/Configs/Sequences/") {
+			t.Errorf("%s: the last line is %q", name, got)
+		}
+		if strings.Contains(out, "all seen in new") {
+			t.Errorf("%s: «all seen» reads as «no differences»:\n%s", name, out)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"no module":         {"path": "conf/seq"},
+		"no module matches": {"path": "conf/seq", "module": "zzz"},
+	} {
+		if out, err := code(t, full, "legacy", args); err != nil || strings.Contains(out, "what the list opens with") {
+			t.Errorf("%s: nothing was compared, so there is nothing to add: %v\n%s", name, err, out)
+		}
 	}
 }
 
