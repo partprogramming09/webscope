@@ -2,6 +2,18 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.74 — 2026-12-28
+
+**`code legacy` says which operations and outputs of the old screen are not seen in the new module.**
+
+- **What made it necessary.** On a real migration, a legacy screen adds, edits, deletes and exports one table; the first new version only edited it. `code legacy {path, module}` answered `-` in every group, the same answer it gave for the finished module.
+- **Operations and outputs (`internal/code/legacy_ops.go`).** With `module`, a section `operations` gives for each shared table what the SQL of the legacy does (insert, update, delete) and what is not seen in the new one; and the same for excel or csv, pdf or print, and file upload. A folder that only lends a model is named apart: what its services write is not what the screens can do.
+- **Callers.** An address such as `../server/save.php` is resolved from the file that names it. On a real quotes module the files with «no caller found» went from 14 to 5.
+- **Tables and columns.** `other_db.table` is read as the table, not as the database; `INSERT INTO t SET a = 1` names its columns; a column under `$guarded` no longer counts as written.
+- **What a client may notice.** A new section in the answer of `legacy` with `module`, and fewer files without a caller. `tools/list` is unchanged.
+- **Limits.** The new side is read for the whole module, not table by table: a delete of another table counts as seen. It needs `app/Modules/`. «Not seen» is a question: a status change may replace a delete. An `INSERT … ON DUPLICATE KEY UPDATE` counts as an insert only.
+- **Checked:** new tests, failing before. On the real migration: `not seen in new: insert, delete` and `excel or csv … not seen in new` for the first version, `all seen in new` for the finished one; and no gap reported on 6 other migrated modules. Not checked: a legacy that is not PHP.
+
 ## 0.7.73 — 2026-12-28
 
 **`page paste` pastes into a rich-text editor and says what the editor dropped, which `check` cannot see.**

@@ -15,7 +15,7 @@ import (
 
 var (
 	legacyMention = regexp.MustCompile(`(?i)['"]([A-Za-z0-9_./-]+\.(?:php|aspx|asp|jsp|cfm))\b`)
-	sqlTable      = regexp.MustCompile("(?i)\\b(delete\\s+from|insert\\s+(?:ignore\\s+)?into|replace\\s+into|update|from|join)\\s+`?([a-z_][a-z0-9_]*)")
+	sqlTable      = regexp.MustCompile("(?i)\\b(delete\\s+from|insert\\s+(?:ignore\\s+)?into|replace\\s+into|update|from|join)\\s+(?:`?[a-z_][a-z0-9_]*`?\\.)?`?([a-z_][a-z0-9_]*)")
 	onDuplicate   = regexp.MustCompile(`(?i)on\s+duplicate\s+key\s+update`)
 	newTable      = regexp.MustCompile(`-> table (\w+)`)
 	notTables     = map[string]bool{"select": true, "set": true, "dual": true, "where": true, "values": true, "as": true, "table": true, "information_schema": true, "lateral": true}
@@ -28,6 +28,7 @@ type legacySide struct {
 	writes  []string
 	reads   []string
 	columns map[string][]string
+	ops     map[string]opSet
 	rejects []string
 }
 
@@ -198,6 +199,7 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 			s := &legacySide{rel: rel}
 			s.writes, s.reads = tablesOf(f, all)
 			s.columns = columnsOf(f, all)
+			s.ops = opsOf(f, all)
 			if wantRejects {
 				s.rejects = rejectsOf(f, all)
 			}
@@ -224,6 +226,11 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 			if s == nil {
 				s = sidesLower[strings.ToLower(rel)]
 			}
+			if s == nil { // an address relative to the file that names it
+				if r, ok := strings.CutPrefix(filepath.Join(filepath.Dir(h.File), filepath.FromSlash(target)), dir+string(filepath.Separator)); ok {
+					s = sidesLower[strings.ToLower(filepath.ToSlash(r))]
+				}
+			}
 			where := locPrefix + " " + callerKind(h.Text[prevEnd:loc[0]])
 			prevEnd = loc[1]
 			if s != nil && !strings.HasPrefix(h.File, filepath.Join(dir, filepath.FromSlash(s.rel))) && !slicesContains(s.callers, where) {
@@ -235,6 +242,7 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 	var lines []string
 	legacyTables := map[string]bool{}
 	written := map[string][]string{}
+	operations := map[string]opSet{}
 	for _, rel := range order {
 		s := sides[rel]
 		for _, t := range append(append([]string{}, s.writes...), s.reads...) {
@@ -245,6 +253,14 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 				if !slicesContains(written[t], col) {
 					written[t] = append(written[t], col)
 				}
+			}
+		}
+		for t, ops := range s.ops {
+			if operations[t] == nil {
+				operations[t] = opSet{}
+			}
+			for op := range ops {
+				operations[t][op] = true
 			}
 		}
 		if len(s.callers) == 0 {
@@ -283,7 +299,7 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 		tail = append(tail, "## rejections (throw, die, exit or a 4xx/5xx status, by line; the condition is the code above it)\n"+cutLines(firstNonEmpty(strings.Join(rl, "\n"), "none found"), 2500, "rejections"))
 	}
 	if module := input.Str(args, "module"); module != "" {
-		tail = append(tail, c.againstNew(module, legacyTables, written))
+		tail = append(tail, c.againstNew(module, legacyTables, written, operations, legacyOutputs(dir, files, all)))
 	}
 	room := input.MaxAnswer - len(strings.Join(out, "\n")) - len(strings.Join(tail, "\n")) - 80
 	if room < 0 { // the comparison comes first while it fits whole; one that does not fit is cut anyway, so the endpoints keep a share
@@ -297,9 +313,9 @@ func (c *Tool) legacy(args map[string]any) (string, error) {
 const minLegacyRoom = 2000
 
 // againstNew compares the tables of the legacy with the tables the models of the new module name, and the columns the legacy writes on the shared ones.
-func (c *Tool) againstNew(module string, legacy map[string]bool, written map[string][]string) string {
+func (c *Tool) againstNew(module string, legacy map[string]bool, written map[string][]string, operations map[string]opSet, outputs []string) string {
 	head := fmt.Sprintf("## against «%s» (tables of all its PHP files, not only the called ones)", echo(module))
-	_, endpoints, found, err := c.flowParts(map[string]any{"module": module})
+	screens, endpoints, found, err := c.flowParts(map[string]any{"module": module})
 	if err != nil || !found {
 		return head + "\nnot compared: no new module matches it. Next: module is a part of the path of a front module, such as crm/quotes"
 	}
@@ -343,6 +359,7 @@ func (c *Tool) againstNew(module string, legacy map[string]bool, written map[str
 			"\nonly in legacy and not named in the backend: " + list(none)
 	}
 	out := head + left + "\nonly in new: " + list(onlyN) + "\nboth: " + list(both)
+	out += "\n" + c.operationGaps(both, operations, outputs, screens, endpoints)
 	if len(both) > 0 {
 		out += "\n" + c.columnGaps(both, written, endpoints)
 	}

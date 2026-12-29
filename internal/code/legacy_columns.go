@@ -13,8 +13,8 @@ import (
 const columnSectionMax = 2400
 
 var (
-	insertCols  = regexp.MustCompile("(?is)insert\\s+(?:ignore\\s+)?into\\s+`?(\\w+)`?\\s*\\(([^)]*)\\)")
-	updateSet   = regexp.MustCompile("(?is)\\bupdate\\s+`?(\\w+)`?\\s+set\\s+(.{1,400}?)(?:\\bwhere\\b|\"\\s*[;),]|$)")
+	insertCols  = regexp.MustCompile("(?is)insert\\s+(?:ignore\\s+)?into\\s+(?:`?\\w+`?\\.)?`?(\\w+)`?\\s*\\(([^)]*)\\)")
+	updateSet   = regexp.MustCompile("(?is)\\b(?:update|insert\\s+(?:ignore\\s+)?into)\\s+(?:`?\\w+`?\\.)?`?(\\w+)`?\\s+set\\s+(.{1,400}?)(?:\\bwhere\\b|\"\\s*[;),]|'\\s*\\)?\\s*;|$)")
 	dupUpdate   = regexp.MustCompile(`(?is)^.{0,600}?on\s+duplicate\s+key\s+update\s+(.{1,300}?)(?:"\s*[;),]|;|$)`)
 	assignedCol = regexp.MustCompile("(?:^|,)\\s*`?(\\w+)`?\\s*=")
 	plainName   = regexp.MustCompile(`^\w+$`)
@@ -80,7 +80,7 @@ func readOnlyFile(path string) bool {
 var (
 	pairAfter   = regexp.MustCompile(`^\s*=>`)
 	assignAfter = regexp.MustCompile(`^\s*(?:=[^=>]|\.=|\+=|-=)`)
-	fillable    = regexp.MustCompile(`(?s)\$(?:fillable|guarded)\s*=\s*\[(.*?)\]`)
+	fillable    = regexp.MustCompile(`(?s)\$fillable\s*=\s*\[(.*?)\]`)
 	quotedName  = regexp.MustCompile("['\"\x60](\\w+)['\"\x60]")
 )
 
