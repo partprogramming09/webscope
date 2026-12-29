@@ -29,7 +29,7 @@ The contract of each tool: when to use it, what it guarantees, what it cannot do
 
 ### `page(action, args?)`
 
-Run `page(help)` first: it is an index of four topics (`screen`, `network`, `audit`, `proof`); `page(help, {topic})` gives the arguments of that group. The order of a session:
+Run `page(help)` first: it is an index of five topics; `page(help, {topic})` gives the arguments of `screen`, `network`, `audit` or `proof`, and `save` gives the list of cases to try on a form that saves. The order of a session:
 
 1. `page(load)` and run the snippet. Run it again after every navigation, reload or `/mcp`: the helper is lost and the port changes.
 2. `state` to see the screen (a first line says when it looks like a 404, and whether the address or the server is the problem; the URL shows the names of its query parameters, never the values), then `fill`, `click` or `press`. `click` and `press` report the requests (method, path, status), new alerts, field errors and console errors, or `No effect seen`; if a request had not answered after about 2.5 s they say `Still pending` and the effect may be incomplete (look at `payloads` later). `payloads` has a `Problems:` line, right after its `mark N` and count lines, when any captured request (with `after`, any request after the mark) was a 4xx, a 5xx or had no answer.

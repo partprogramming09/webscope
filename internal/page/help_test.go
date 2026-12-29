@@ -79,3 +79,19 @@ func TestEmptyPayloadsGivesActionableNextHint(t *testing.T) {
 		t.Errorf("empty payloads must give a Next: hint to run page(load) or check setup:\n%s", out)
 	}
 }
+
+// The list of save cases is what made agents find more injected errors; an agent must reach it from the index, whole and small enough for one answer.
+func TestHelpSaveGivesTheWholeListOfSaveCases(t *testing.T) {
+	out, err := askPage(t, testPage(t, appOrigin), "help", map[string]any{"topic": "save"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > 4000 {
+		t.Errorf("the list is %d bytes; keep it at 4000", len(out))
+	}
+	for _, want := range []string{"Set up", "Create:", "Edit:", "Delete:", "After another save:", "Always:", "Not tried"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the list lost %q", want)
+		}
+	}
+}

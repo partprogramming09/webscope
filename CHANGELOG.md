@@ -2,6 +2,18 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.80 — 2026-12-29
+
+**`page(help, {topic: "save"})` gives the list of cases to try on a form that saves.**
+
+- **What made it necessary.** Agents testing the saves of a real screen with errors put there on purpose did not misread what they saw: they left cases out. The most forgotten were the longest text, a second row that shares a value, child rows and deleting a row whose name begins like another's.
+- **Now (`internal/page/save-cases.md`).** One list for create, edit, delete and the form opened after a save, what to compare after each case, and a last line for what was not tried. It is text: it runs nothing and labels nothing. The index of `page(help)` names it in one more line.
+- **Measured.** One screen, 10 injected errors, the same model and brief, two runs each: 6 and 7 found without the list, 8 and 9 with it, no false alarm in any, with about the same tokens (105,617 against 109,080 on average).
+- **Limits.** One screen and two runs a side, and the list and the errors have the same author. The list was corrected after that measurement, and three cases were added after a second screen: each option of a status on create, two fields that must agree, and answering no to a question. The list as it is now was not measured.
+- **Tried and left out.** An action that ran the cases by itself found 10 of 10 on that screen but spent 134,965 tokens, and 5 of 8 on a screen with errors from another author. It is not in this version.
+- **What a client may notice.** One more line in `page(help)` and one more topic. `tools/list` is unchanged.
+- **Checked:** a new test, failing before; the index stays within its 10 lines and 1500 bytes.
+
 ## 0.7.79 — 2026-12-29
 
 **`code cases` asks what the screen shows when a load fails, not only when a write does.**
