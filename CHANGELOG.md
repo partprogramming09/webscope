@@ -2,6 +2,18 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.81 — 2026-12-29
+
+**`page state` describes the dialog on top, `page find` reads plain text too, and `code doctor` says when the app does not answer.**
+
+- **What made it necessary.** Testing the saves of a real Vuetify screen: with the question «lower the sequence?» open over a form, `state` described the form and never named the question; `find` answered `No field, button or text matches` for the empty message of a table that was on the screen; and `doctor` said `Ready: nothing to fix` with the app off.
+- **Dialogs (`internal/page/page.js`).** The first dialog of the page was taken as the open one. Now the browser is asked which is drawn on top where two of them cross. `state` gives it first, then up to two more as `Dialog behind it`, `Dialog beside it` or `Dialog that is closing`, and lists its buttons and fields first; `fill` takes a name that two dialogs share from the one on top, with the same warning. The `Form:` line of `fill` speaks of the dialog that holds the filled field, and what a click says about a repeated question looks at the dialog of the button: answering no to a question over a form was told as `one with the same question is open again`. A native `<dialog>` now counts as a dialog in every place.
+- **`find`.** When no field, button, heading, alert, error or column matches, it gives the visible texts that do, as `[plain text] …`, once each and cut around the match. With any other match the answer is the same as before, so a plain text that also matches is not listed then. 20,000 cells that match take 18 ms.
+- **`doctor`.** It opens a connection to each address of `WEBSCOPE_APP_URL` (1.5 s for all, nothing is sent). With none answering the line is `no answer` and it ends asking to start the app; with some, it stays `ok` and names the silent ones. `http://localhost:*`, which `page` accepts, was `FAIL` and is now `ok`.
+- **What a client may notice.** The texts above. `tools/list` is unchanged.
+- **Limits.** A dialog inside another counts as part of it. Dialogs that do not cross keep the order of the page. `click {text}` still refuses a text that two dialogs share. `doctor` looks from where webscope runs, which may not be where the browser is, uses no proxy, and takes a local proxy that listens in front of an app that is off as an answer. `find` also gives a text with opacity 0, which a tab in the background may keep while it is being shown.
+- **Checked:** new tests, failing before, in a real Chrome for `page`, with healthy cases: one dialog, two side by side, one that is closing, a notice over both, a chat over a corner of the form, a hidden text, a 500, one address of two. A blind review by another model before publishing found the time of `find` on a long page (9.4 s), a dialog whose root lets the mouse through, and the order of `fill`; all three have a test.
+
 ## 0.7.80 — 2026-12-29
 
 **`page(help, {topic: "save"})` gives the list of cases to try on a form that saves.**

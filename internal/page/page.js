@@ -175,7 +175,36 @@
   const clickableKept = e => !e.matches('[tabindex="0"]') || e.matches(CLICKABLE_TAGS) || e.matches(FIELDS) || getComputedStyle(e).cursor === 'pointer';
   const disabled = e => e.disabled || e.getAttribute('aria-disabled') === 'true' || /--disabled/.test(e.className);
   // the dialog's buttons first, the page's next, the side menu and the top bar last: they come first in the DOM and would fill the 30 places
-  const rank = e => e.closest('[role=dialog],.v-dialog') ? 0 : e.closest('.v-pagination') ? 1 : e.closest('nav,aside,header,[role=navigation],.v-navigation-drawer,.v-app-bar,.v-toolbar') ? 2 : 1; // a pager is a nav too, but it belongs to the page
+  const rank = e => e.closest(IN_DIALOG) ? 0 : e.closest('.v-pagination') ? 1 : e.closest('nav,aside,header,[role=navigation],.v-navigation-drawer,.v-app-bar,.v-toolbar') ? 2 : 1; // a pager is a nav too, but it belongs to the page
+  const DIALOG = '[role=dialog],dialog[open]';
+  const IN_DIALOG = DIALOG + ',.v-dialog';
+  // above says whether dialog a is drawn over dialog b: 1 yes, -1 it is under, 0 they do not cover each other. The browser answers, so z-index, the order of
+  // the page and the top layer of <dialog> need no rules here. Only a point where both are drawn decides, and several are asked from the middle out: the root of
+  // a dialog may let the mouse through and hold its box anywhere.
+  const above = (a, b) => {
+    const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
+    const l = Math.max(p.left, q.left, 0), r = Math.min(p.right, q.right, innerWidth), t = Math.max(p.top, q.top, 0), m = Math.min(p.bottom, q.bottom, innerHeight);
+    if (l >= r || t >= m) return 0;
+    for (const y of STEPS) for (const x of STEPS) {
+      const at = document.elementsFromPoint(l + (r - l) * x, t + (m - t) * y), i = at.findIndex(e => a.contains(e)), j = at.findIndex(e => b.contains(e));
+      if (i >= 0 && j >= 0) return i < j ? 1 : -1;
+    }
+    return 0;
+  };
+  const STEPS = [.5, .4, .6, .3, .7, .2, .8, .1, .9];
+  const LEAVING = '[class*=-leave-active]'; // a Vue transition that is closing it; a tab in the background may freeze it there
+  // dialogs gives the open ones, the one a person sees on top first; those that do not cover each other keep the order of the page, and one inside another is part of it
+  const leaving = d => !!(d.closest(LEAVING) || d.querySelector(':scope > ' + LEAVING));
+  const dialogs = () => {
+    const out = [];
+    all(DIALOG).filter((d, _, l) => !l.some(x => x !== d && x.contains(d))).forEach(d => {
+      const i = leaving(d) ? -1 : out.findIndex(x => leaving(x) || above(d, x) > 0);
+      if (i < 0) out.push(d); else out.splice(i, 0, d);
+    });
+    return out;
+  };
+  // depthIn gives the order in which a person would look for a field or a button: the dialog on top, the other dialogs, the page
+  const depthIn = open => e => (open[0] && open[0].contains(e) ? 0 : e.closest(IN_DIALOG) ? 1 : 2);
   const ALERTS ='[role=alert],.v-alert,.v-snackbar__content,.alert,.toast';
   const ERRORS = '.v-messages__message,.invalid-feedback,.error--text,.text-danger';
 
@@ -226,18 +255,18 @@
     if (looksNotFound()) out.unshift('Looks like a 404 page of the app' + notFoundWhy());
     if (wrongOrigin()) out.push('Warning: ' + wrongOrigin());
     // what the next step depends on comes first, so a cut by max drops the long lists and not the dialog, the notices or the buttons
-    const dlg = all('[role=dialog],dialog[open]')[0];
-    if (dlg) out.push('Dialog: ' + clip(norm(dlg.innerText), 200));
+    const dlgs = dialogs();
+    dlgs.slice(0, 3).forEach((d, i) => out.push('Dialog' + (!i ? '' : leaving(d) ? ' that is closing' : above(dlgs[0], d) > 0 ? ' behind it' : ' beside it') + ': ' + clip(norm(d.innerText), i ? 80 : 200)));
     const al = texts(ALERTS);
     if (al.length) out.push('Alerts: ' + al.join(' | '));
     const er = texts(ERRORS);
     if (er.length) out.push('Errors: ' + er.join(' | '));
     if (clog.length) out.push('Console (last ' + Math.min(5, clog.length) + ' of ' + clog.length + ' since the helper loaded): ' + clog.slice(-5).map(e => e.t).join(' | '));
-    const b = [...new Set(all(CLICKABLE).filter(textOf).map((e, i) => ({ i, t: textOf(e) + (disabled(e) ? ' (disabled)' : ''), r: rank(e) })).sort((x, y) => x.r - y.r || x.i - y.i).map(x => x.t))].slice(0, 30);
+    const b = [...new Set(all(CLICKABLE).filter(textOf).map((e, i) => ({ i, t: textOf(e) + (disabled(e) ? ' (disabled)' : ''), r: dlgs[0] && dlgs[0].contains(e) ? -1 : rank(e) })).sort((x, y) => x.r - y.r || x.i - y.i).map(x => x.t))].slice(0, 30);
     if (b.length) out.push('Buttons (dialog first, side menu last): ' + b.join(' | '));
     const h = texts('h1,h2,h3').slice(0, 8);
     if (h.length) out.push('Headings: ' + h.join(' | '));
-    const inDlg = e => (e.closest('[role=dialog],.v-dialog,dialog[open]') ? 0 : 1);
+    const inDlg = depthIn(dlgs);
     const f = fields().map((e, i) => ({ e, i })).sort((x, y) => inDlg(x.e) - inDlg(y.e) || x.i - y.i).map(x => x.e);
     if (f.length) {
       out.push('Fields:');
@@ -258,7 +287,19 @@
     return clip(norm(e.innerText != null ? e.innerText : e.textContent), a.max || CAP);
   };
 
-  // find lists only the fields, buttons and texts (headings, alerts, errors, table headers) that match a text or a regex, each with its ref and the card or dialog it is in.
+  // plainTexts gives, once each, the visible texts that match and belong to no control: a cell, a paragraph, the empty message of a table. A text with a part
+  // in bold is one text; a long one is cut around the match.
+  const plainTexts = re => {
+    const own = [...document.body.querySelectorAll('*')].filter(e => !e.closest('script,style,noscript,template,select,textarea') && [...e.childNodes].some(n => n.nodeType === 3 && norm(n.data)) && drawn(e) && re.test(norm(e.innerText)));
+    const outer = new Set(); // those that hold another match: the inner one is told
+    own.forEach(e => { for (let n = e.parentElement; n && !outer.has(n); n = n.parentElement) outer.add(n); });
+    return [...new Set(own.filter(e => !outer.has(e)).map(e => {
+      const t = norm(e.innerText), from = Math.max(0, t.search(re) - 40);
+      return (from ? '…' : '') + clip(t.slice(from), 80);
+    }))];
+  };
+
+  // find lists only the fields, buttons and texts (headings, alerts, errors, table headers; any other visible text when none of those match) that match a text or a regex, each with its ref and the card or dialog it is in.
   const find = a => {
     const q = a.text != null ? a.text : a.regex;
     if (q == null || q === '') return fail('find needs text or regex, e.g. find {"text":"tarifa"}');
@@ -266,7 +307,7 @@
     const slashed = a.regex == null && /^\/.+\/$/.exec(String(q)); // text written as /A|B/ is a regex, on purpose
     try { re = a.regex != null ? new RegExp(a.regex, 'i') : slashed ? new RegExp(String(q).slice(1, -1), 'i') : new RegExp(String(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); } catch (x) { return fail('bad regex ' + (a.regex != null ? a.regex : q)); }
     const where = e => {
-      if (e.closest('[role=dialog],.v-dialog')) return 'dialog';
+      if (e.closest(IN_DIALOG)) return 'dialog';
       const box = e.closest('.v-card,fieldset,section,form,[role=tabpanel]');
       const h = box && box.querySelector('h1,h2,h3,h4,h5,h6,legend,.v-card-title');
       return h ? clip(norm(h.innerText), 40) : '';
@@ -282,6 +323,7 @@
     [['heading', 'h1,h2,h3,h4'], ['alert', ALERTS], ['error', ERRORS], ['column', 'th']].forEach(([k, sel]) => {
       texts(sel).filter(t => re.test(t)).forEach(t => hits.push('[' + k + '] ' + clip(t, 80)));
     });
+    if (!hits.length) plainTexts(re).forEach(t => hits.push('[plain text] ' + t)); // only then: an answer that has a control does not grow
     if (!hits.length) return 'No field, button or text matches «' + q + '».' + (a.regex == null && !slashed && String(q).includes('|') ? ' «text» is searched as written, with the | inside it; for alternatives use find {"regex":"A|B"} or write the text as /A|B/.' : '') + ' Next: page(state) lists what the screen has.';
     const max = a.max || 20;
     return hits.slice(0, max).join('\n') + (hits.length > max ? '\n(… ' + (hits.length - max) + ' more matches not shown: raise max)' : '');
@@ -289,7 +331,7 @@
 
   // ---- acting on the screen
   const findFields = name => {
-    const n = lower(name), f = fields().sort((a, b) => !!b.closest('[role=dialog],.v-dialog') - !!a.closest('[role=dialog],.v-dialog'));
+    const n = lower(name), depth = depthIn(dialogs()), f = fields().sort((a, b) => depth(a) - depth(b));
     return [f.filter(e => lower(labelOf(e)) === n), f.filter(e => [e.name, e.id, e.placeholder].some(x => x && lower(x) === n)), f.filter(e => lower(labelOf(e)).includes(n))].find(l => l.length) || [];
   };
   // pickField is the field a name asks for: the first that answers to it, or with «name#2» the second (a name that answers to nothing as written is read as name and number).
@@ -529,12 +571,13 @@
   const fill = async a => {
     const fields = a.fields && typeof a.fields === 'object' ? a.fields : a;
     if (!Object.keys(fields).length) return fail('fill needs fields {label: value}, e.g. fill {"Nombre":"Ana","Acepto":true}');
-    let miss = false;
+    let miss = false, last = null;
     const out = [], notes = [];
     for (const [k, v] of Object.entries(fields)) {
       const { e, found } = pickField(k);
       notes.push(found.length > 1 ? ' (warning: ' + found.length + ' fields answer to this name; filled ' + idOf(e) + ', the others are ' + found.slice(1, 4).map(idOf).join(', ') + '. Name one by its ref (f3) or id, or write the name with #2 for the second, to be sure)' : '');
       if (!e) { miss = true; out.push(k + ': not found'); continue; }
+      last = e;
       try {
         const clicked = await setValue(e, v);
         const got = valueOf(e), want = typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v);
@@ -549,16 +592,16 @@
       } catch (x) { miss = true; out.push(k + ': ' + x.message); }
     }
     const lines = out.map((l, i) => l + notes[i]);
-    const form = formState();
+    const form = formState(last);
     if (form) lines.push(form);
     if (miss) lines.push('Next: page(state) lists the fields and their labels.');
     return lines.join('\n');
   };
 
   const SAVE = /guardar|save|crear|create|aceptar|accept|enviar|send|submit|actualizar|update|confirmar|confirm/i;
-  // formState says whether the main button of the open dialog (or of the page) is enabled and which fields show an error, so a fill that left the form invalid is not read as done.
-  const formState = () => {
-    const root = all('[role=dialog],dialog[open]')[0] || document;
+  // formState says whether the main button of the dialog that holds the filled field (or of the page) is enabled and which fields show an error, so a fill that left the form invalid is not read as done.
+  const formState = filled => {
+    const open = dialogs(), root = open.find(d => filled && d.contains(filled)) || open[0] || document;
     const save = [...root.querySelectorAll(CLICKABLE)].filter(e => vis(e) && clickableKept(e) && SAVE.test(textOf(e)) && !e.closest('nav,aside,header,[role=navigation],.v-navigation-drawer,.v-app-bar,.v-toolbar'))[0];
     const bad = pick([...root.querySelectorAll(FIELDS)], FIELDS).filter(e => vis(e) && (e.getAttribute('aria-invalid') === 'true' || e.closest('.v-input--error,.is-invalid,.has-error')));
     const errs = bad.map(e => {
@@ -575,11 +618,10 @@
   // Runs `f` (a click or a key) and appends what it caused: the requests with their status, the new alerts and field errors, a URL change, or that nothing changed.
   const withEffect = async f => {
     const url = () => location.pathname + location.search + location.hash;
-    const titleOf = d => (d ? norm(d.innerText.split('\n')[0]) : ''); // the first line of a dialog: its question
-    const before = { dlg: titleOf(all('[role=dialog],dialog[open]')[0]), seq, cseq, alerts: new Set(texts(ALERTS)), errors: new Set(texts(ERRORS)), url: url(), text: norm(document.body.innerText) };
+    const before = { seq, cseq, alerts: new Set(texts(ALERTS)), errors: new Set(texts(ERRORS)), url: url(), text: norm(document.body.innerText) };
     let mark = '';
     try { const m = await realFetch(cfg.base + '/logmark?t=' + cfg.t); mark = m.ok ? await m.text() : ''; } catch (e) { /* no listener: no log lines */ }
-    lastClick = { el: document.body, inDialog: false };
+    lastClick = { el: document.body, question: '' };
     const r = await f();
     if (/^Failed:/.test(r)) return r;
     await sleep(400);
@@ -603,8 +645,7 @@
     const nc = clog.filter(e => e.i >= before.cseq).map(e => e.t);
     if (nc.length) out.push('New console errors: ' + nc.join(' | '));
     if (url() !== before.url) out.push('URL: ' + showAddress(new URL(before.url, location.origin)) + ' → ' + showAddress(location));
-    const dialog1 = all('[role=dialog],dialog[open]')[0];
-    if (!reqs.length && before.dlg && dialog1 && lastClick.inDialog && !lastClick.el.isConnected && titleOf(dialog1) === before.dlg) out.push('The dialog closed and one with the same question is open again: the click went through and the app asks a second time (a repeated confirmation); it did not fail. Next: click the same button again.');
+    if (!reqs.length && lastClick.question && !lastClick.el.isConnected && all(DIALOG).some(d => titleOf(d) === lastClick.question)) out.push('The dialog closed and one with the same question is open again: the click went through and the app asks a second time (a repeated confirmation); it did not fail. Next: click the same button again.');
     else if (out.length === 1) out.push(norm(document.body.innerText) === before.text ? 'No effect seen: no request, no new alert, the screen text is the same.' : 'The screen text changed; no request, alert or URL change.');
     if (wrongOrigin()) out.push('Warning: ' + wrongOrigin());
     return out.join('\n');
@@ -722,12 +763,13 @@
     if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) return ''; // a person scrolls to it first
     const css = getComputedStyle(e);
     if (css.pointerEvents === 'none' || css.visibility === 'hidden') return ''; // the mouse goes through it: disabled, or a menu still being drawn
-    if (top.closest('[class*=-leave-active]')) return ''; // a Vue transition that is closing it; a tab in the background may freeze it there
+    if (top.closest(LEAVING)) return '';
     const c = top.closest(CLICKABLE);
     return ' (covered by ' + describe(c && !c.contains(e) ? c : top) + ': a mouse click at its centre lands there, not on it)';
   };
 
-  let lastClick = { el: document.body, inDialog: false }; // the element clickOnce pressed last and whether it sat in a dialog
+  const titleOf = d => (d ? norm(d.innerText.split('\n')[0]) : ''); // the first line of a dialog: its question
+  let lastClick = { el: document.body, question: '' }; // the element clickOnce pressed last and the question of the dialog it sat in
   const clickOnce = a => {
     let els;
     if (a.ref) {
@@ -744,7 +786,7 @@
       if (els.length > 1) return fail(els.length + ' elements match "' + a.text + '": ' + els.slice(0, 6).map(describe).join(', ') + '. Next: click with a selector.');
     } else return fail('click needs text, selector or ref');
     if (!els.length) return fail('nothing to click for "' + (a.selector || a.text) + '". Buttons here: ' + [...new Set(all(CLICKABLE).filter(textOf).map((e, i) => ({ t: textOf(e), i, r: rank(e) })).sort((x, y) => x.r - y.r || x.i - y.i).map(x => x.t))].slice(0, 12).join(' | '));
-    lastClick = { el: els[0], inDialog: !!els[0].closest('[role=dialog],dialog[open]') };
+    lastClick = { el: els[0], question: titleOf(els[0].closest(DIALOG)) };
     const off = disabled(els[0]); // asked before the click: a button may disable itself when it works
     const cover = coverNote(els[0]);
     els[0].click();

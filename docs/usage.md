@@ -62,7 +62,7 @@ Not covered: `v-combobox`, date pickers, menus of other libraries than Vuetify, 
 
 | Action | Answers | Stack |
 |---|---|---|
-| `doctor` | The setup in one call: each `WEBSCOPE_` variable (set, and what it points at), the database with `SELECT 1`, the folders, the tenants it knows, and one `Next:` listing what to fix; never a password | Any |
+| `doctor` | The setup in one call: each `WEBSCOPE_` variable (set, and what it points at), the database with `SELECT 1`, whether something listens at the address of the app, the folders, the tenants it knows, and one `Next:` listing what to fix; never a password | Any |
 | `fields {table, tenant?}` | Per column: type, null, default, rows with a value, PHP files that read and write it | Any database; PHP files for the usage counts |
 | `consumers {table, column}` or `{column_only}` | Each read and write of a column, `file:line` | PHP backend |
 | `map {module, walkthrough?}` | Routes, HTTP calls, composables, stores; with `walkthrough`, what can be clicked | Any stack with an exact adapter ([list](reference.md#environment-variables)); `walkthrough`, Vue modules (`src/modules`) |

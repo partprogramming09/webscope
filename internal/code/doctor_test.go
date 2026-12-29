@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -55,7 +57,9 @@ func TestDoctorWithAWorkingSetupSaysEachPartIsOkAndNeverPrintsAPassword(t *testi
 		t.Fatal(err)
 	}
 	conn.Close()
-	t.Setenv("WEBSCOPE_APP_URL", "http://localhost:5173")
+	app := httptest.NewServer(http.NotFoundHandler())
+	defer app.Close()
+	t.Setenv("WEBSCOPE_APP_URL", app.URL)
 	c := &Tool{Src: &db.Source{URL: "sqlite://" + dbPath}, Backend: dir, Front: dir}
 	out := runDoctor(t, c)
 	for _, want := range []string{"WEBSCOPE_DB_URL: ok", "WEBSCOPE_APP_URL: ok", "WEBSCOPE_BACKEND: ok", "WEBSCOPE_FRONT: ok"} {

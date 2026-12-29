@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/partprogramming09/webscope/internal/db"
 )
@@ -54,7 +57,7 @@ func (c *Tool) doctor(ctx context.Context) string {
 		}
 	}
 
-	appURL := os.Getenv("WEBSCOPE_APP_URL")
+	appURL, appDown := os.Getenv("WEBSCOPE_APP_URL"), false
 	switch {
 	case appURL == "":
 		add("WEBSCOPE_APP_URL", "MISSING", "page needs the address of the app")
@@ -64,7 +67,15 @@ func (c *Tool) doctor(ctx context.Context) string {
 			add("WEBSCOPE_APP_URL", "FAIL", bad)
 			fix("write each address of WEBSCOPE_APP_URL as scheme://host[:port], separated by commas")
 		} else {
-			add("WEBSCOPE_APP_URL", "ok", appURL)
+			switch down, tried := silentAddresses(ctx, appURL); {
+			case len(down) == 0:
+				add("WEBSCOPE_APP_URL", "ok", appURL)
+			case len(down) < tried:
+				add("WEBSCOPE_APP_URL", "ok", appURL+"; no answer now: "+strings.Join(down, ", "))
+			default:
+				add("WEBSCOPE_APP_URL", "no answer", appURL+"; well written, but nothing listens there from where webscope runs")
+				appDown = true
+			}
 		}
 	}
 
@@ -110,6 +121,13 @@ func (c *Tool) doctor(ctx context.Context) string {
 	}
 
 	out := strings.Join(lines, "\n")
+	const start = "start the app before using page (query, check and code work without it)"
+	if len(fixes) == 0 && appDown {
+		return out + "\nNext: " + start + "." // not a setting: the server needs no restart for it
+	}
+	if appDown {
+		fixes = append(fixes, start)
+	}
 	if len(fixes) == 0 {
 		return out + "\nReady: nothing to fix. (A variable marked not set only disables the actions listed next to it.)"
 	}
@@ -120,12 +138,63 @@ func (c *Tool) doctor(ctx context.Context) string {
 func badAddress(list string) string {
 	for _, a := range strings.Split(list, ",") {
 		a = strings.TrimSpace(a)
+		if l := strings.ToLower(strings.TrimSuffix(a, "/")); l == "http://localhost:*" || l == "http://127.0.0.1:*" {
+			continue // the two wildcards page accepts
+		}
 		u, err := url.Parse(a)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Sprintf("%q is not scheme://host (http or https)", a)
 		}
 	}
 	return ""
+}
+
+// silentAddresses gives the addresses of the list where nothing listens, and how many it tried. It opens a connection and sends nothing, so a 500, a login or
+// a certificate of its own are all an answer. An address with a wildcard port cannot be tried.
+func silentAddresses(ctx context.Context, list string) (down []string, tried int) {
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	var addrs []string
+	for _, a := range strings.Split(list, ",") {
+		if a = strings.TrimSuffix(strings.TrimSpace(a), "/"); !strings.HasSuffix(a, ":*") {
+			addrs = append(addrs, a)
+		}
+	}
+	silent := make([]bool, len(addrs))
+	var wg sync.WaitGroup
+	for i, a := range addrs {
+		wg.Go(func() { silent[i] = !listens(ctx, a) })
+	}
+	wg.Wait()
+	for i, a := range addrs {
+		if silent[i] {
+			down = append(down, a)
+		}
+	}
+	return down, len(addrs)
+}
+
+// listens says whether a connection to the host and port of an address opens.
+func listens(ctx context.Context, address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	hosts := []string{u.Hostname()}
+	if h := strings.ToLower(u.Hostname()); h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		hosts = []string{"127.0.0.1", "::1"} // a browser takes every name under localhost to this computer; the resolver of the system may not know it
+	}
+	for _, h := range hosts {
+		if conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(h, port)); err == nil {
+			conn.Close()
+			return true
+		}
+	}
+	return false
 }
 
 // tenantNote lists up to 4 host names of the central database (Hyn Tenancy or stancl), or "" when there are none or it cannot tell.
