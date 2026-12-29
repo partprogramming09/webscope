@@ -170,9 +170,13 @@ func (p *Tool) parity(args map[string]any) (string, error) {
 		return l
 	}
 	kinds := func(s Shape) map[string]string {
-		m := map[string]string{}
+		m, seen := map[string]string{}, map[string][]string{}
 		for _, f := range s.Fields {
-			m[strings.ToLower(strings.Join(strings.Fields(f.L), " "))] = f.T
+			seen[normName(f.L)] = append(seen[normName(f.L)], f.T)
+		}
+		for k, l := range seen { // two fields may share a name: their kinds are one set
+			slices.Sort(l)
+			m[k] = strings.Join(slices.Compact(l), "+")
 		}
 		return m
 	}
@@ -201,7 +205,7 @@ func (p *Tool) parity(args map[string]any) (string, error) {
 		if len(want) > 0 && !want["field"] {
 			break
 		}
-		key := strings.ToLower(strings.Join(strings.Fields(f.L), " "))
+		key := normName(f.L)
 		if t, ok := kb[key]; ok && t != ka[key] {
 			changes = append(changes, fmt.Sprintf("field %s: %s → %s", clip(oneLine(f.L), 60), clip(ka[key], 20), clip(t, 20)))
 		}

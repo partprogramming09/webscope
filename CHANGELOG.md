@@ -2,6 +2,17 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.76 — 2026-12-28
+
+**`page audit` measures the contrast of translucent text, says what it could not measure and, with `wcag`, lists the text under the AA minimum.**
+
+- **Contrast (`internal/page/page.js`).** Text with a translucent color, under a parent with opacity or in `oklch()` was skipped, and `No findings` did not say so. Layers and opacity are now composed as the browser does.
+- **`not measured`.** A last line says how many texts lie over an image or gradient, and whether a limit was reached: contrast now reads 3000 texts instead of 400.
+- **`wcag: true`.** Adds `under WCAG AA`: the text below 4.5:1, or 3:1 when large ([WCAG 2.2, 1.4.3](https://www.w3.org/TR/WCAG22/#contrast-minimum)), one line for each pair of colors. Without it only text under 2:1 is listed, as before.
+- **`page parity` (`internal/page/parity.go`).** The kind of a field is compared by the same name as the rest: `Descripción` (textarea) against `DESCRIPCION` (text) was `no differences`.
+- **What a client may notice.** `audit` may end with a `not measured` line and may list text it skipped before. `health` does not repeat that line when there is nothing else to say. `tools/list` is unchanged.
+- **Checked:** new tests in a real Chrome, failing before, five of them healthy cases; and the login of a real Vuetify application: `No findings`, and with `wcag` one label at 2.8:1. Not checked: a screen behind a login.
+
 ## 0.7.75 — 2026-12-28
 
 **`code rows` compares whole child rows and counts them all, `query` shows a `SHOW CREATE` whole, and a missing table is explained the same way in `code`.**

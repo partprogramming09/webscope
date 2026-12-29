@@ -982,46 +982,85 @@
       });
     }
     add('stuck loader', stuck.map(x => x.t));
-    // unreadable contrast (<2.0:1 against a solid opaque background) and overlapping text blocks
+    // unreadable contrast (<2.0:1; with wcag, also under the AA minimum) and overlapping text blocks
+    const inks = {}, pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     const parseRGB = c => {
       const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(c || '');
-      return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null;
+      if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+      if (!c || !pen || !CSS.supports('color', c)) return null;
+      if (!(c in inks)) { // oklch(), color(): the browser paints it and says what it is in RGB
+        pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1);
+        const d = pen.getImageData(0, 0, 1, 1).data;
+        inks[c] = [d[0], d[1], d[2], d[3] / 255];
+      }
+      return inks[c];
+    };
+    const onto = (t, u) => { // t over u, both [r, g, b, alpha]
+      const k = t[3] + u[3] * (1 - t[3]);
+      return k ? [0, 1, 2].map(i => (t[i] * t[3] + u[i] * u[3] * (1 - t[3])) / k).concat(k) : [0, 0, 0, 0];
     };
     const lum = ([r, g, b]) => {
       const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
       return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
     };
-    const bgOf = e => {
+    // the text and what is behind it as they are seen: every layer under them, and each opacity on the box and its text together; null over an image
+    const seenAs = (e, ink) => {
+      let bg = [0, 0, 0, 0], fg = ink;
       for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
-        const s = getComputedStyle(n);
-        if (s.backgroundImage && s.backgroundImage !== 'none') return null;
-        const bg = parseRGB(s.backgroundColor);
-        if (bg && bg[3] >= 0.9) return bg;
+        const s = getComputedStyle(n), k = parseFloat(s.opacity), c = parseRGB(s.backgroundColor);
+        if (bg[3] < 0.99) {
+          if (!c || (s.backgroundImage && s.backgroundImage !== 'none')) return null;
+          bg = onto(bg, c); fg = onto(fg, c);
+        }
+        if (k < 1) { bg = [...bg.slice(0, 3), bg[3] * k]; fg = [...fg.slice(0, 3), fg[3] * k]; }
       }
-      return [255, 255, 255, 1];
+      const page = [255, 255, 255, 1];
+      return [onto(fg, page), onto(bg, page)];
     };
+    const opacityOf = e => {
+      let k = 1;
+      for (let n = e; n && n.nodeType === 1; n = n.parentElement) k *= parseFloat(getComputedStyle(n).opacity);
+      return k;
+    };
+    const MAXTEXT = 3000, MAXOVER = 400;
+    let textCut = false;
     const textNodes = [];
     const tw2 = document.createTreeWalker(base, NodeFilter.SHOW_TEXT);
-    for (let n = tw2.nextNode(); n && textNodes.length < 400; n = tw2.nextNode()) {
+    for (let n = tw2.nextNode(); n; n = tw2.nextNode()) {
+      if (textNodes.length >= MAXTEXT) { textCut = true; break; }
       const p = n.parentElement, t = norm(n.nodeValue);
       if (!t || !p || p.closest('script,style,noscript,textarea,template,[aria-hidden=true],[inert]') || !vis(p)) continue;
       if (p.disabled || p.closest(':disabled,[aria-disabled=true]')) continue;
       const s = getComputedStyle(p), r = p.getBoundingClientRect();
-      if (s.visibility !== 'visible' || parseFloat(s.opacity) < 0.5 || r.width < 4 || r.height < 4) continue;
+      if (s.visibility !== 'visible' || r.width < 4 || r.height < 4) continue;
+      if (opacityOf(p) < 0.5) continue; // hidden, or on its way in or out
       textNodes.push({ p, t, s, r });
     }
-    const lowC = [], seenC = new Set();
+    const lowC = [], seenC = new Set(), weak = {};
+    let blind = 0;
     textNodes.forEach(({ p, t, s }) => {
       if (seenC.has(p)) return;
       seenC.add(p);
-      const fg = parseRGB(s.color), bg = bgOf(p);
-      if (!fg || fg[3] < 0.9 || !bg) return;
-      const l1 = lum(fg), l2 = lum(bg), ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      const ink = parseRGB(s.color);
+      if (ink && ink[3] === 0) return; // drawn by something else (a clipped background, a copy of the text)
+      const seen = ink && seenAs(p, ink);
+      if (!seen) { blind++; return; }
+      const l1 = lum(seen[0]), l2 = lum(seen[1]), ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
       if (ratio < 2.0) lowC.push(tagId(p) + ' "' + clip(t, 24) + '" (' + ratio.toFixed(1) + ':1)');
+      else if (a.wcag) {
+        const px = parseFloat(s.fontSize), min = px >= 24 || (px >= 18.66 && parseInt(s.fontWeight, 10) >= 700) ? 3 : 4.5; // WCAG 2.2, 1.4.3
+        if (ratio >= min) return;
+        const key = seen.map(c => c.map(Math.round)) + '|' + min;
+        weak[key] = weak[key] || { t: tagId(p) + ' "' + clip(t, 24) + '"', n: 0, end: ' (' + (Math.floor(ratio * 10) / 10).toFixed(1) + ':1, needs ' + min + ')' };
+        weak[key].n++;
+      }
     });
     add('low contrast', lowC);
+    add('under WCAG AA', Object.values(weak).map(w => w.t + (w.n > 1 ? ' ×' + w.n : '') + w.end));
     const tBoxes = [], seenT = new Set();
+    let boxCut = false;
     textNodes.forEach(({ p, t, s, r }) => {
+      if (tBoxes.length >= MAXOVER) { boxCut = true; return; }
       if (seenT.has(p) || s.position === 'fixed' || r.width < 8 || r.height < 8) return;
       if (!/^(H[1-6]|P|SPAN|LABEL|A|LI|TD|TH|DIV)$/.test(p.tagName)) return;
       seenT.add(p);
@@ -1042,7 +1081,9 @@
       }
     }
     add('text overlap', tOv);
-    return out.length ? out.join('\n') : 'No findings: no unrendered text, covered or clipped control, overflow, broken media, stuck loader, low contrast, overlapping text, unlabeled field, repeated label or unnamed button.';
+    const blanks = [blind && 'contrast of ' + blind + ' text' + (blind > 1 ? 's' : '') + ' over an image or gradient', textCut && 'contrast past the first ' + MAXTEXT + ' texts', boxCut && 'overlap past the first ' + MAXOVER + ' texts (selector limits it to a part)'].filter(Boolean);
+    const unmeasured = blanks.length ? '\nnot measured: ' + blanks.join('; ') : '';
+    return (out.length ? out.join('\n') : 'No findings: no unrendered text, covered or clipped control, overflow, broken media, stuck loader, low contrast, overlapping text, unlabeled field, repeated label or unnamed button.') + unmeasured;
   };
 
   // health combines console errors, failed/slow/repeated requests, backend log errors and visual audit in one short answer
