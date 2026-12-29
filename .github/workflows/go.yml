@@ -45,7 +45,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -race -count=1 -run 'TestPostgres' -v ./internal/db
+      - run: go test -race -count=1 -run 'TestPostgres' -v ./internal/db ./internal/code
 
   # SQL Server runs only on Linux runners, so it gets its own job; the tests skip without WEBSCOPE_TEST_MSSQL and a skip here is a failure.
   sqlserver:

@@ -2,6 +2,17 @@
 
 One entry per version, newest first. Tool names are `query`, `page`, `check` and `code`. Each change says what it is, what was seen that made it necessary, how it was checked and what was not checked. A change in what a tool prints is listed as a change, because a client may read it.
 
+## 0.7.77 — 2026-12-28
+
+**`code fields` on PostgreSQL pairs the columns of a foreign key, and shows keys and relations to a user with `SELECT` only.**
+
+- **What was wrong.** `information_schema` was joined by constraint name. A key of two columns gave four relations; two tables with a constraint of the same name, which PostgreSQL allows, gave each other's columns; and that catalog shows constraints only to the owner of a table, so the read-only user webscope asks for saw no key and no relation at all.
+- **Now (`internal/code/fields_meta.go`).** Keys and relations are read from `pg_catalog`, paired by position. A table of another schema is written `schema.table`, and the copies of a key that a partitioned table keeps in its partitions are not repeated.
+- **Indexes.** The ones that are not unique are listed too, `INDEX(…)`, with expressions such as `lower(country)`; an index with a `WHERE` says `partial`.
+- **What a client may notice.** Different `keys`, `fks` and `referenced by` lines on PostgreSQL only. `tools/list` is unchanged.
+- **Limits.** PostgreSQL 11 or later; an older one shows none of the three lines. On SQL Server the relations were already paired by position, and indexes that are not unique are still not listed.
+- **Checked:** a new test on a real PostgreSQL 16, failing before, as the owner and as a user with `SELECT` only; the PostgreSQL job of the CI now runs it. Not checked: a production database.
+
 ## 0.7.76 — 2026-12-28
 
 **`page audit` measures the contrast of translucent text, says what it could not measure and, with `wcag`, lists the text under the AA minimum.**

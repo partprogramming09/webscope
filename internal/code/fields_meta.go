@@ -232,85 +232,48 @@ func mysqlStructure(ctx context.Context, tx *sql.Tx, table string) (keys, fks, r
 	return keys, fks, refs
 }
 
+// postgresStructure reads pg_catalog: information_schema shows constraints only to the owner of the table, and names them without their table, so two
+// tables with a constraint of the same name were mixed. It needs PostgreSQL 11 or later.
 func postgresStructure(ctx context.Context, tx *sql.Tx, table string) (keys, fks, refs []string) {
-	// Primary key & unique constraints
-	type cGroup struct {
-		kind string
-		cols []string
-	}
-	byName := map[string]*cGroup{}
-	var order []string
-	if rows, err := tx.QueryContext(ctx,
-		`SELECT tc.constraint_name, tc.constraint_type, kcu.column_name
-		 FROM information_schema.table_constraints tc
-		 JOIN information_schema.key_column_usage kcu
-		   ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-		 WHERE tc.table_schema = current_schema() AND tc.table_name = $1
-		   AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')
-		 ORDER BY tc.constraint_type, tc.constraint_name, kcu.ordinal_position`,
-		table); err == nil {
+	read := func(q string) (out []string) {
+		rows, err := tx.QueryContext(ctx, q, table)
+		if err != nil {
+			return nil
+		}
+		defer rows.Close()
 		for rows.Next() {
-			var name, ctype, col string
-			if rows.Scan(&name, &ctype, &col) == nil {
-				g, ok := byName[name]
-				if !ok {
-					label := "UNIQUE"
-					if ctype == "PRIMARY KEY" {
-						label = "PK"
-					}
-					g = &cGroup{kind: label}
-					byName[name] = g
-					order = append(order, name)
-				}
-				g.cols = append(g.cols, col)
+			var l string
+			if rows.Scan(&l) == nil {
+				out = append(out, l)
 			}
 		}
-		rows.Close()
+		return out
 	}
-	for _, name := range order {
-		g := byName[name]
-		keys = append(keys, g.kind+"("+strings.Join(g.cols, ", ")+")")
-	}
+	const here = ` WHERE t.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) AND t.relname = $1`
 
-	// Outgoing FKs
-	if rows, err := tx.QueryContext(ctx,
-		`SELECT kcu.column_name, ccu.table_name, ccu.column_name
-		 FROM information_schema.table_constraints tc
-		 JOIN information_schema.key_column_usage kcu
-		   ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-		 JOIN information_schema.constraint_column_usage ccu
-		   ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-		 WHERE tc.table_schema = current_schema() AND tc.table_name = $1 AND tc.constraint_type = 'FOREIGN KEY'
-		 ORDER BY kcu.ordinal_position`,
-		table); err == nil {
-		for rows.Next() {
-			var col, rt, rc string
-			if rows.Scan(&col, &rt, &rc) == nil {
-				fks = append(fks, fmt.Sprintf("%s -> %s.%s", col, rt, rc))
-			}
-		}
-		rows.Close()
-	}
+	keys = read(`SELECT CASE WHEN i.indisprimary THEN 'PK' WHEN i.indisunique THEN 'UNIQUE' ELSE 'INDEX' END
+		   || '(' || (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), ', ' ORDER BY k) FROM generate_series(1, i.indnkeyatts) k) || ')'
+		   || CASE WHEN i.indpred IS NULL THEN '' ELSE ' partial' END
+		 FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_class x ON x.oid = i.indexrelid` + here + ` AND i.indisvalid
+		 ORDER BY NOT i.indisprimary, NOT i.indisunique, x.relname`)
 
-	// Incoming child FKs
-	if rows, err := tx.QueryContext(ctx,
-		`SELECT tc.table_name, kcu.column_name, ccu.column_name
-		 FROM information_schema.table_constraints tc
-		 JOIN information_schema.key_column_usage kcu
-		   ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-		 JOIN information_schema.constraint_column_usage ccu
-		   ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-		 WHERE tc.table_schema = current_schema() AND ccu.table_name = $1 AND tc.constraint_type = 'FOREIGN KEY'
-		 ORDER BY tc.table_name, kcu.ordinal_position`,
-		table); err == nil {
-		for rows.Next() {
-			var ct, cc, rc string
-			if rows.Scan(&ct, &cc, &rc) == nil {
-				refs = append(refs, fmt.Sprintf("%s.%s -> %s", ct, cc, rc))
-			}
-		}
-		rows.Close()
-	}
+	// conkey and confkey are paired by position. PostgreSQL keeps a copy of a key for each partition, of either table:
+	// refs leaves out those with a conparentid, and fks those to a partition of a table that the same columns already point at.
+	const pairs = ` CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY u(col, ref, n)
+		 JOIN pg_attribute ca ON ca.attrelid = c.conrelid AND ca.attnum = u.col
+		 JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = u.ref`
+	// other names a table of another schema with it
+	const other = `CASE WHEN o.relnamespace = t.relnamespace THEN '' ELSE (SELECT nspname FROM pg_namespace WHERE oid = o.relnamespace) || '.' END || o.relname`
+
+	fks = read(`SELECT ca.attname || ' -> ' || ` + other + ` || '.' || ra.attname
+		 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_class o ON o.oid = c.confrelid` + pairs + here + ` AND c.contype = 'f'
+		   AND NOT EXISTS (SELECT 1 FROM pg_constraint p JOIN pg_inherits h ON h.inhparent = p.confrelid AND h.inhrelid = c.confrelid
+		     WHERE p.conrelid = c.conrelid AND p.contype = 'f' AND p.conkey = c.conkey)
+		 ORDER BY c.conname, u.n`)
+
+	refs = read(`SELECT ` + other + ` || '.' || ca.attname || ' -> ' || ra.attname
+		 FROM pg_constraint c JOIN pg_class t ON t.oid = c.confrelid JOIN pg_class o ON o.oid = c.conrelid` + pairs + here + ` AND c.contype = 'f' AND c.conparentid = 0
+		 ORDER BY o.relname, c.conname, u.n`)
 	return keys, fks, refs
 }
 
